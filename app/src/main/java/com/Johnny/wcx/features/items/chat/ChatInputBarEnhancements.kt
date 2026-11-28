@@ -27,6 +27,7 @@ import com.Johnny.wcx.features.api.ui.WeCurrentConversationApi
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.features.items.chat.panel.selectAndSendVoice
+import com.Johnny.wcx.features.items.chat_input_bar_menu.SendCardMessage
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.utils.showComposeDialog
