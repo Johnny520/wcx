@@ -61,7 +61,7 @@ object SendCardMessage : SwitchFeature() {
                 label = "发送卡片消息",
                 onClick = { context, chatFooter ->
                     // 菜单点击的任何异常都必须让用户看见，否则表现就是「点了没反应」
-                    runCatching { handleClick(context, chatFooter) }
+                    runCatching { openComposer(context, chatFooter) }
                         .onFailure {
                             WeLogger.e(TAG, "发送卡片消息失败", it)
                             showToast(context, "发送卡片消息失败：${it.message ?: "未知错误"}")
@@ -79,7 +79,11 @@ object SendCardMessage : SwitchFeature() {
         WeChatInputBarMenuApi.removeProvider(provider)
     }
 
-    private fun handleClick(context: Context, chatFooter: ChatFooter) {
+    /**
+     * 打开卡片消息表单（也供「聊天输入栏增强」的旧菜单调用 —— 那个菜单此前自己实现了一份
+     * 「直接发输入框内容」的逻辑，输入框为空时只提示「输入内容为空!」，用户点菜单项像没反应）。
+     */
+    internal fun openComposer(context: Context, chatFooter: ChatFooter) {
         val talker = runCatching { WeCurrentConversationApi.value }.getOrNull().orEmpty()
         if (talker.isBlank()) {
             showToast(context, "请先进入一个聊天再发送卡片消息")
