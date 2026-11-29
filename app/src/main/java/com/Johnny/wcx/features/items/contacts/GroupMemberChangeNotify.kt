@@ -14,20 +14,16 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.api.core.WeApi
@@ -46,7 +42,6 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.TextButton
-import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.collections.LruCache
@@ -68,9 +63,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 群成员变动通知。
@@ -88,9 +80,9 @@ import java.util.Locale
  * 生效范围支持 全部群 / 白名单 / 黑名单。
  */
 @Feature(
-    name = "群成员变动提醒",
+    name = "群成员变动通知",
     categories = ["联系人与群组"],
-    description = "成员加入 / 退出 / 被移出 / 修改群昵称时，用我的账号在群里发一条文字（可另插一条可点的系统提示）"
+    description = "成员加入 / 退出 / 被移出 / 修改群昵称时，在群里插系统消息或发提示文本，也可汇总到通知群"
 )
 object GroupMemberChangeNotify : ClickableFeature(),
     IResolveDex,
@@ -163,11 +155,8 @@ object GroupMemberChangeNotify : ClickableFeature(),
     override fun onEnable() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         WeDatabaseListenerApi.addListener(this)
-        // 渲染兜底会 hook 全局 TextView.setText，只有真的插系统消息时才需要，避免无谓开销
-        if (asSystemMessage) {
-            installSpanClickHook()
-            installLinkRenderingFallback()
-        }
+        installSpanClickHook()
+        installLinkRenderingFallback()
         WeLogger.i(TAG, "enabled")
     }
 
@@ -390,7 +379,6 @@ object GroupMemberChangeNotify : ClickableFeature(),
         .replace("{group}", groupName)
         .replace("{action}", action)
         .replace("{operator}", operatorName)
-        .replace("{time}", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
 
     private fun escapeXml(value: String): String = value
         .replace("&", "&amp;")
@@ -554,7 +542,7 @@ object GroupMemberChangeNotify : ClickableFeature(),
             }
 
             AlertDialogContent(
-                title = { Text("群成员变动提醒") },
+                title = { Text("群成员变动通知") },
                 text = {
                     DefaultColumn(scrollable = true) {
                         ListItem(
@@ -687,29 +675,25 @@ object GroupMemberChangeNotify : ClickableFeature(),
                             }
                         }
 
-                        Text("要发什么话（群里就发这条文字）")
-                        Text("可用变量：{nickname} 成员昵称、{group} 群名、{action} 动作、{operator} 操作者、{time} 时间")
+                        Text("提示文案模板（可用变量：{nickname} 成员昵称、{group} 群名、{action} 动作、{operator} 操作者）")
                         OutlinedTextField(
                             value = joinState,
                             onValueChange = { joinState = it },
-                            label = { Text("有人进群时发") },
+                            label = { Text("加入群聊模板") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        TemplatePreview(joinState, "【群动态】{nickname} 加入了 {group}")
                         OutlinedTextField(
                             value = leaveState,
                             onValueChange = { leaveState = it },
-                            label = { Text("有人退群时发") },
+                            label = { Text("退出群聊模板") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        TemplatePreview(leaveState, "【群动态】{nickname} 退出了 {group}")
                         OutlinedTextField(
                             value = kickState,
                             onValueChange = { kickState = it },
-                            label = { Text("有人被踢时发") },
+                            label = { Text("被移出群聊模板") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        TemplatePreview(kickState, "【群动态】{nickname} 被移出了 {group}")
                     }
                 },
                 confirmButton = {
@@ -724,15 +708,6 @@ object GroupMemberChangeNotify : ClickableFeature(),
                         joinTemplate = joinState.ifBlank { "【群动态】{nickname} 加入了 {group}" }
                         leaveTemplate = leaveState.ifBlank { "【群动态】{nickname} 退出了 {group}" }
                         kickTemplate = kickState.ifBlank { "【群动态】{nickname} 被移出了 {group}" }
-                        // 刚打开「插系统消息」时把渲染兜底补上（onEnable 时它是关的）
-                        if (systemState) {
-                            scope?.launch {
-                                runCatching {
-                                    installSpanClickHook()
-                                    installLinkRenderingFallback()
-                                }.onFailure { WeLogger.e(TAG, "补装渲染兜底失败", it) }
-                            }
-                        }
                         WeLogger.i(TAG, "settings saved")
                         onDismiss()
                     }) { Text("保存") }
@@ -740,22 +715,5 @@ object GroupMemberChangeNotify : ClickableFeature(),
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )
         }
-    }
-
-    /** 「群里会发：张三 退出了 示例群」——让用户不用猜模板效果。 */
-    @Composable
-    private fun TemplatePreview(text: String, fallback: String) {
-        val preview = text.ifBlank { fallback }
-            .replace("{nickname}", "张三")
-            .replace("{group}", "示例群")
-            .replace("{action}", "退出")
-            .replace("{operator}", "李四")
-            .replace("{time}", "20:00")
-        Text(
-            "群里会发：$preview",
-            fontSize = 12.sp,
-            color = WxPalette.textSecondary(),
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
-        )
     }
 }
