@@ -194,6 +194,7 @@
 ## 脚本（Java）
 
 * [分类概览](features/scripting_java/README.md)
+* [Java 脚本 API](script-api.md)
 
 ## 调试
 
