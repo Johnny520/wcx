@@ -1,19 +1,10 @@
 package com.Johnny.wcx.features.items.contacts
 
-import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import android.content.ContentValues
-import android.graphics.Color
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.TextPaint
-import android.text.method.LinkMovementMethod
-import android.text.style.ClickableSpan
-import android.text.style.ForegroundColorSpan
-import android.view.View
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -25,14 +16,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.Johnny.wcx.dexkit.abc.IResolveDex
-import com.Johnny.wcx.dexkit.dsl.dexMethod
-import com.Johnny.wcx.features.api.core.WeApi
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
-import com.Johnny.wcx.features.api.core.models.MessageType
 import com.Johnny.wcx.features.api.net.models.protobuf.ChatRoomDataProto
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
@@ -43,15 +32,11 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.collections.LruCache
-import com.Johnny.wcx.utils.hookBeforeDirectly
-import com.Johnny.wcx.utils.reflection.BString
-import com.Johnny.wcx.utils.reflection.ClassLoaders
-import dev.ujhhgtg.reflekt.reflekt
-import dev.ujhhgtg.reflekt.utils.Modifiers
-import kotlinx.coroutines.CancellationException
+import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,77 +45,53 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * 群成员变动通知。
+ * 群成员变动提醒。
  *
- * 两条事件来源合并自原「群成员变动通知」与「群成员行为监控」：
+ * 只做一件事：群里有人进群 / 退群 / 被踢 / 改群昵称时，**用我自己的账号**在那个群发一条文字。
  *
- * 1. message 表插入的群系统消息 —— 成员加入 / 退出 / 被移出（GroupSystemMsgParser 解析）；
- * 2. chatroom 表更新 —— 成员退群（memberlist 减少）、成员修改群昵称（roomdata 里 displayName 变化）。
+ * 微信原生的「谁加入了群聊 / 谁退出了群聊」绿色提示本来就有，不需要这个功能去做，
+ * 这里也不会插入任何伪造的系统消息，只发出可见的普通文本。
  *
- * 输出有三种，可任意组合：
- * - 往「发生变动的那个群」发一条普通文本（模板可改）；
- * - 往「发生变动的那个群」插一条系统消息（绿色可点昵称，样式与微信原生一致）；
- * - 额外汇总推送到一个指定的通知群。
- *
- * 生效范围支持 全部群 / 白名单 / 黑名单。
+ * 生效范围：只在我勾选的群里发（默认不勾任何群 = 不发），避免全群刷屏。
  */
 @Feature(
-    name = "群成员变动通知",
+    name = "群成员变动提醒",
     categories = ["联系人与群组"],
-    description = "成员加入 / 退出 / 被移出 / 修改群昵称时，在群里插系统消息或发提示文本，也可汇总到通知群"
+    description = "有人进群/退群/被踢/改群昵称时，用我的账号在我选的群里发一条文字提醒"
 )
 object GroupMemberChangeNotify : ClickableFeature(),
-    IResolveDex,
     WeDatabaseListenerApi.IInsertListener,
     WeDatabaseListenerApi.IUpdateListener {
 
     private const val TAG = "GroupMemberChangeNotify"
-
     private const val MAX_HANDLED = 256
-    private const val SEND_TIMEOUT_MS = 30_000L
 
-    private const val SCOPE_ALL = 0
-    private const val SCOPE_WHITELIST = 1
-    private const val SCOPE_BLACKLIST = 2
-
-    private const val PROFILE_LINK_PREFIX = "weixin://weixinhongbao/wekit/chatroom_userinfo/"
-    private const val LINK_TAG = "<_wc_custom_link_"
-    private const val DEFAULT_LINK_COLOR = 0xFF28C445.toInt()
-
-    // ── 输出方式 ────────────────────────────────────────────────────────────────
-    /** 总开关：默认关，关着时什么都不做（功能列表里点进来才看到设置）。 */
+    /** 总开关：默认关。 */
     private var masterEnabled by WePrefs.prefOption("group_notify_master", false)
 
-    private var toCurrentGroup by WePrefs.prefOption("group_notify_to_current", true)
-    // 默认关：微信原生本来就会显示「谁退出了群」，这里只是额外插一条自己造的，非必需
-    private var asSystemMessage by WePrefs.prefOption("group_notify_system_msg", false)
-    private var extraEnabled by WePrefs.prefOption("group_notify_extra_enabled", false)
-    private var extraGroup by WePrefs.prefOption("group_notify_extra_group", "")
-
-    // ── 事件开关 ────────────────────────────────────────────────────────────────
+    // 四类事件各自独立开关
     private var notifyJoin by WePrefs.prefOption("group_notify_join", true)
     private var notifyLeave by WePrefs.prefOption("group_notify_leave", true)
     private var notifyKick by WePrefs.prefOption("group_notify_kick", true)
     private var notifyNicknameChange by WePrefs.prefOption("group_notify_nickname_change", true)
 
-    // ── 生效范围 ────────────────────────────────────────────────────────────────
-    // 默认「仅白名单」：用户打开功能却没选群时，任何群都不会发，避免在所有群里刷屏
-    private var scopeMode by WePrefs.prefOption("group_notify_scope_mode", SCOPE_WHITELIST)
-    private var scopeGroups by WePrefs.prefOption("group_notify_scope_groups", emptySet<String>())
+    // 各自要发的话
+    private var joinTemplate by WePrefs.prefOption("group_notify_join_tpl", "{nickname} 加入了群聊")
+    private var leaveTemplate by WePrefs.prefOption("group_notify_leave_tpl", "{nickname} 退出了群聊")
+    private var kickTemplate by WePrefs.prefOption("group_notify_kick_tpl", "{nickname} 被移出了群聊")
 
-    // ── 模板 ────────────────────────────────────────────────────────────────────
-    private var joinTemplate by WePrefs.prefOption("group_notify_join_tpl", "【群动态】{nickname} 加入了 {group}")
-    private var leaveTemplate by WePrefs.prefOption("group_notify_leave_tpl", "【群动态】{nickname} 退出了 {group}")
-    private var kickTemplate by WePrefs.prefOption("group_notify_kick_tpl", "【群动态】{nickname} 被移出了 {group}")
+    /** 只在这些群里发；空集合 = 不发。 */
+    private var selectedGroups by WePrefs.prefOption("group_notify_groups", emptySet<String>())
 
     private val sendGate = Semaphore(2)
-
     private var scope: CoroutineScope? = null
 
     private val handledLock = Any()
@@ -138,32 +99,9 @@ object GroupMemberChangeNotify : ClickableFeature(),
 
     private var lastUnparsedLogAt = 0L
 
-    // ── 已安装的渲染兜底 ────────────────────────────────────────────────────────
-    @Volatile
-    private var linkRenderingInstalled = false
-
-    private val LINK_REGEX = Regex("""<_wc_custom_link_[^>]*>([\s\S]*?)</_wc_custom_link_>""")
-    private val ATTR_REGEX = Regex("""(\w+)="([^"]*)"""")
-
-    /**
-     * 点击自定义链接 → 打开成员资料页。
-     * 微信自己的 URISpanHandlerSet 不认识我们伪造的 scheme，必须自己接一手。
-     */
-    private val methodHandleSpanClick by dexMethod(allowFailure = true) {
-        matcher {
-            declaredClass = $$"com.tencent.mm.app.plugin.URISpanHandlerSet$LuckyMoneyUriSpanHandler"
-            usingEqStrings(
-                "MicroMsg.URISpanHandlerSet",
-                "LuckyMoneyUriSpanHandler handleSpanClick() clickCallback == null"
-            )
-        }
-    }
-
     override fun onEnable() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         WeDatabaseListenerApi.addListener(this)
-        installSpanClickHook()
-        installLinkRenderingFallback()
         WeLogger.i(TAG, "enabled")
     }
 
@@ -175,19 +113,18 @@ object GroupMemberChangeNotify : ClickableFeature(),
         WeLogger.i(TAG, "disabled")
     }
 
-    // ==================== 事件来源一：群系统消息（加入 / 退出 / 被移出） ====================
+    // ==================== 事件一：系统消息（进群 / 退群 / 被踢） ====================
 
     override fun onInsert(table: String, values: ContentValues) {
         if (table != "message") return
         if (!masterEnabled) return
-        val currentScope = scope ?: return
 
         val typeCode = values.getAsInteger("type") ?: return
         if (!GroupSystemMsgParser.isSystemMessage(typeCode)) return
 
         val talker = values.getAsString("talker") ?: return
         if (!talker.isGroupChatWxId) return
-        if (!isGroupAllowed(talker)) return
+        if (talker !in selectedGroups) return
 
         val rawContent = values.getAsString("content")
         val event = GroupSystemMsgParser.parse(rawContent) ?: run {
@@ -195,45 +132,29 @@ object GroupMemberChangeNotify : ClickableFeature(),
             return
         }
         if (event.targets.isEmpty()) return
-        val kindAllowed = when (event.kind) {
-            GroupSystemEventKind.JOIN -> notifyJoin
-            GroupSystemEventKind.LEAVE -> notifyLeave
-            GroupSystemEventKind.KICK -> notifyKick
+
+        val (allowed, template) = when (event.kind) {
+            GroupSystemEventKind.JOIN -> notifyJoin to joinTemplate
+            GroupSystemEventKind.LEAVE -> notifyLeave to leaveTemplate
+            GroupSystemEventKind.KICK -> notifyKick to kickTemplate
         }
-        if (!kindAllowed) return
-        if (!hasAnyOutputTarget(talker)) return
+        if (!allowed) return
 
         val msgSvrId = values.getAsLong("msgSvrId") ?: 0L
         if (!markHandled("$talker|$msgSvrId|${event.kind}|${event.displayNames}")) return
 
-        val templateSnapshot = when (event.kind) {
-            GroupSystemEventKind.JOIN -> joinTemplate
-            GroupSystemEventKind.LEAVE -> leaveTemplate
-            GroupSystemEventKind.KICK -> kickTemplate
-        }
-
-        currentScope.launch {
-            try {
-                withTimeoutOrNull(SEND_TIMEOUT_MS) {
-                    val groupName = obtainGroupName(talker)
-                    val text = renderTemplate(
-                        templateText = templateSnapshot,
-                        nickname = event.displayNames,
-                        groupName = groupName,
-                        action = event.actionText,
-                        operatorName = event.operator ?: ""
-                    )
-                    emit(talker = talker, wxId = event.targets.firstOrNull(), groupName = groupName, text = text)
-                } ?: WeLogger.w(TAG, "notify task timeout: group=$talker")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                WeLogger.e(TAG, "notify task failed: group=$talker", e)
-            }
-        }
+        val groupName = obtainGroupName(talker)
+        val text = renderTemplate(
+            template = template,
+            nickname = event.displayNames,
+            groupName = groupName,
+            action = event.actionText,
+            operatorName = event.operator ?: ""
+        )
+        sendText(talker, text)
     }
 
-    // ==================== 事件来源二：chatroom 表（退群 / 改群昵称） ====================
+    // ==================== 事件二：chatroom 表（退群 / 改群昵称） ====================
 
     override fun onUpdate(
         table: String,
@@ -244,8 +165,9 @@ object GroupMemberChangeNotify : ClickableFeature(),
     ) {
         if (table != "chatroom") return
         if (!masterEnabled) return
+
         val group = values.getAsString("chatroomname") ?: return
-        if (!isGroupAllowed(group)) return
+        if (group !in selectedGroups) return
 
         val newMemberCount = values.getAsInteger("memberCount")
         val newRawMembers = values.getAsString("memberlist")
@@ -268,54 +190,65 @@ object GroupMemberChangeNotify : ClickableFeature(),
                 val origRoomData = c.getBlob(c.getColumnIndex("roomdata"))
                 val origNames = parseRoomData(origRoomData)
                 val origMemberCount = c.getInt(c.getColumnIndex("memberCount"))
+                val groupName = obtainGroupName(group)
 
-                if (newRawMembers != null && newMemberCount != null &&
+                if (notifyLeave && newRawMembers != null && newMemberCount != null &&
                     origMemberCount > 0 && newMemberCount < origMemberCount
                 ) {
-                    handleMemberLeave(group, origMembers, origNames, newRawMembers)
+                    val newMembers = newRawMembers.split(';').toSet()
+                    (origMembers - newMembers).forEach { wxId ->
+                        val name = origNames[wxId].orEmpty().ifEmpty {
+                            runCatching { WeDatabaseApi.getDisplayName(wxId) }.getOrDefault("")
+                        }
+                        val display = if (name.isNotEmpty()) "$name ($wxId)" else wxId
+                        if (!markHandled("$group|leave|$wxId|${System.currentTimeMillis() / 60_000}")) return@forEach
+                        sendText(
+                            group,
+                            renderTemplate(
+                                template = leaveTemplate,
+                                nickname = display,
+                                groupName = groupName,
+                                action = "退出",
+                                operatorName = ""
+                            )
+                        )
+                    }
                 }
+
                 if (notifyNicknameChange && newRoomData != null) {
-                    handleNicknameChange(group, origNames, newRoomData)
+                    val newNames = parseRoomData(newRoomData)
+                    if (newNames.isNotEmpty()) {
+                        newNames.forEach { (wxId, newName) ->
+                            val oldName = origNames[wxId] ?: return@forEach
+                            if (oldName == newName) return@forEach
+                            if (!markHandled("$group|nick|$wxId|$oldName|$newName")) return@forEach
+                            val display = runCatching { WeDatabaseApi.getDisplayName(wxId) }
+                                .getOrDefault("").ifEmpty { wxId }
+                            sendText(
+                                group,
+                                "$display ($wxId) 修改群昵称：${oldName.ifEmpty { "(无)" }} → ${newName.ifEmpty { "(无)" }}"
+                            )
+                        }
+                    }
                 }
             }
         }.onFailure { WeLogger.e(TAG, "处理群成员变动失败", it) }
     }
 
-    private fun handleMemberLeave(
-        group: String,
-        origMembers: List<String>,
-        origNames: Map<String, String>,
-        newRawMembers: String
-    ) {
-        if (!hasAnyOutputTarget(group)) return
-        val newMembers = newRawMembers.split(';').toSet()
-        val leavers = origMembers - newMembers
+    // ==================== 发送 ====================
 
-        leavers.forEach { wxId ->
-            val name = origNames[wxId].orEmpty().ifEmpty { runCatching { WeDatabaseApi.getDisplayName(wxId) }.getOrDefault("") }
-            val display = if (name.isNotEmpty()) "$name ($wxId)" else wxId
-            if (!markHandled("$group|leave|$wxId|${System.currentTimeMillis() / 60_000}")) return@forEach
-            val text = "$display 退出了群组"
-            emit(talker = group, wxId = wxId, groupName = runCatching { obtainGroupName(group) }.getOrDefault(group), text = text)
-        }
-    }
-
-    private fun handleNicknameChange(group: String, origNames: Map<String, String>, newRoomData: ByteArray) {
-        if (!hasAnyOutputTarget(group)) return
-        val newNames = parseRoomData(newRoomData)
-        if (origNames.isEmpty() || newNames.isEmpty()) return
-
-        newNames.forEach { (wxId, newName) ->
-            val oldName = origNames[wxId] ?: return@forEach
-            if (oldName == newName) return@forEach
-            if (!markHandled("$group|nick|$wxId|$oldName|$newName")) return@forEach
-
-            val display = runCatching { WeDatabaseApi.getDisplayName(wxId) }.getOrDefault("")
-                .ifEmpty { wxId }
-            val oldShow = oldName.ifEmpty { "(无)" }
-            val newShow = newName.ifEmpty { "(无)" }
-            val text = "$display ($wxId) 修改群昵称：$oldShow → $newShow"
-            emit(talker = group, wxId = wxId, groupName = obtainGroupName(group), text = text)
+    private fun sendText(group: String, text: String) {
+        if (text.isBlank()) return
+        val currentScope = scope ?: return
+        currentScope.launch {
+            val ok = runCatching {
+                sendGate.withPermit { WeMessageApi.sendText(group, text) }
+            }.getOrDefault(false)
+            if (ok) {
+                WeLogger.i(TAG, "已发送提醒：${text.take(30)}…")
+            } else {
+                WeLogger.e(TAG, "发送提醒失败：group=$group text=${text.take(30)}")
+            }
         }
     }
 
@@ -328,85 +261,21 @@ object GroupMemberChangeNotify : ClickableFeature(),
         }.getOrElse { emptyMap() }
     }
 
-    // ==================== 输出 ====================
-
-    /** 是否有任何输出目标（避免没配目标还去查库/拼串）。 */
-    private fun hasAnyOutputTarget(group: String): Boolean {
-        if (asSystemMessage) return true
-        if (toCurrentGroup) return true
-        val extra = extraGroup.trim()
-        return extraEnabled && extra.isGroupChatWxId && extra != group
-    }
-
-    private fun emit(talker: String, wxId: String?, groupName: String, text: String) {
-        if (asSystemMessage) {
-            insertSystemNotice(talker, wxId, text)
-        }
-        val targets = mutableListOf<String>()
-        if (toCurrentGroup) targets += talker
-        val extra = extraGroup.trim()
-        if (extraEnabled && extra.isGroupChatWxId && extra != talker) targets += extra
-        if (targets.isEmpty()) return
-
-        val currentScope = scope ?: return
-        currentScope.launch {
-            for (target in targets) {
-                val payload = if (target == talker) text else "[$groupName] $text"
-                val ok = runCatching { sendGate.withPermit { WeMessageApi.sendText(target, payload) } }
-                    .getOrDefault(false)
-                if (ok) {
-                    WeLogger.i(TAG, "notify sent to $target")
-                } else {
-                    WeLogger.e(TAG, "notify send failed: group=$target")
-                }
-            }
-        }
-    }
-
-    /** 往群里插一条系统消息（绿色可点昵称，和微信原生「xxx 加入了群聊」同款）。 */
-    private fun insertSystemNotice(group: String, wxId: String?, text: String) {
-        val content = if (wxId.isNullOrBlank()) {
-            escapeXml(text)
-        } else {
-            """<_wc_custom_link_ color="#28C445" href="$PROFILE_LINK_PREFIX$wxId">${escapeXml(text)}</_wc_custom_link_>"""
-        }
-        runCatching {
-            WeMessageApi.createSimpleMsgInfoAndInsert(
-                type = MessageType.SYSTEM.code,
-                talker = group,
-                content = content,
-                currentTime = System.currentTimeMillis()
-            )
-        }.onFailure { WeLogger.e(TAG, "插入系统消息失败: ${it.message}", it) }
-    }
-
     private fun obtainGroupName(group: String): String =
         runCatching { WeDatabaseApi.getDisplayName(group) }.getOrDefault("").ifBlank { group }
 
     private fun renderTemplate(
-        templateText: String,
+        template: String,
         nickname: String,
         groupName: String,
         action: String,
         operatorName: String
-    ): String = templateText
+    ): String = template
         .replace("{nickname}", nickname)
         .replace("{group}", groupName)
         .replace("{action}", action)
         .replace("{operator}", operatorName)
-
-    private fun escapeXml(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-
-    private fun isGroupAllowed(group: String): Boolean = when (scopeMode) {
-        SCOPE_WHITELIST -> group in scopeGroups
-        SCOPE_BLACKLIST -> group !in scopeGroups
-        else -> true
-    }
+        .replace("{time}", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
 
     private fun markHandled(key: String): Boolean = synchronized(handledLock) {
         if (handledKeys.containsKey(key)) {
@@ -425,112 +294,6 @@ object GroupMemberChangeNotify : ClickableFeature(),
         WeLogger.d(TAG, "群系统消息未识别（已跳过）：${talker.take(8)}… 内容=$sample")
     }
 
-    // ==================== 渲染兜底（防标签源码外露 + 点链接看资料） ====================
-
-    private fun installSpanClickHook() {
-        if (methodHandleSpanClick.isPlaceholder) {
-            WeLogger.w(TAG, "URISpanHandlerSet 锚点失效，自定义链接点击将走微信默认处理")
-            return
-        }
-        runCatching {
-            methodHandleSpanClick.hookBefore {
-                runCatching {
-                    val url = args.getOrNull(1)?.reflekt()
-                        ?.firstField {
-                            type = BString
-                            modifiers(Modifiers.FINAL)
-                        }?.get() as? String ?: return@hookBefore
-                    if (!url.startsWith(PROFILE_LINK_PREFIX)) return@hookBefore
-                    val wxId = url.substringAfterLast('/')
-                    val context = (args.getOrNull(0) as? View)?.context ?: return@hookBefore
-                    WeApi.openContact(context, wxId, WeApi.OpenContactDestination.HOMEPAGE)
-                }.onFailure { WeLogger.w(TAG, "处理自定义链接点击失败: ${it.message}") }
-            }
-        }.onFailure { WeLogger.e(TAG, "安装自定义链接点击 hook 失败", it) }
-    }
-
-    private fun installLinkRenderingFallback() {
-        if (linkRenderingInstalled) return
-        runCatching {
-            val bufType = Class.forName("android.widget.TextView\$BufferType", false, ClassLoaders.HOST)
-            TextView::class.java.getDeclaredMethod("setText", CharSequence::class.java, bufType)
-                .hookBeforeDirectly {
-                    runCatching {
-                        val original = args.getOrNull(0) as? CharSequence ?: return@hookBeforeDirectly
-                        val raw = original.toString()
-                        if (!raw.contains(LINK_TAG)) return@hookBeforeDirectly
-                        val rendered = renderCustomLinks(raw) ?: return@hookBeforeDirectly
-                        // 宿主的 NeatTextView 在 setText 之后还会用「替换前」的长度做 setSpan，
-                        // 直接把参数换成更短的文本会抛 setSpan 越界把主线程带走。
-                        // 这里用零宽空格补齐到原长度。
-                        args[0] = padToSameLength(rendered, raw.length)
-                        (thisObject as? TextView)?.let { tv ->
-                            if (tv.movementMethod == null) {
-                                tv.movementMethod = LinkMovementMethod.getInstance()
-                            }
-                        }
-                    }.onFailure { WeLogger.w(TAG, "自定义链接渲染失败，本条按原文显示：${it.message}") }
-                }
-            linkRenderingInstalled = true
-            WeLogger.i(TAG, "自定义链接渲染兜底已安装")
-        }.onFailure { WeLogger.e(TAG, "自定义链接渲染兜底安装失败", it) }
-    }
-
-    private fun padToSameLength(rendered: CharSequence, target: Int): CharSequence {
-        if (rendered.length >= target) return rendered
-        val builder = SpannableStringBuilder(rendered)
-        while (builder.length < target) builder.append('\u200B')
-        return builder
-    }
-
-    private fun renderCustomLinks(raw: String): CharSequence? {
-        val matches = LINK_REGEX.findAll(raw).toList()
-        if (matches.isEmpty()) return null
-        val builder = SpannableStringBuilder()
-        var cursor = 0
-        for (match in matches) {
-            val range = match.range
-            if (range.first > cursor) builder.append(raw, cursor, range.first)
-            val attrs = ATTR_REGEX.findAll(match.value)
-                .associate { it.groupValues[1] to it.groupValues[2] }
-            val color = attrs["color"]
-                ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
-                ?: DEFAULT_LINK_COLOR
-            val href = attrs["href"].orEmpty()
-            val start = builder.length
-            builder.append(match.groupValues[1])
-            val end = builder.length
-            builder.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            val wxId = href.takeIf { it.startsWith(PROFILE_LINK_PREFIX) }?.substringAfterLast('/')
-            if (!wxId.isNullOrEmpty()) {
-                builder.setSpan(
-                    object : ClickableSpan() {
-                        override fun onClick(widget: View) {
-                            runCatching {
-                                WeApi.openContact(
-                                    widget.context,
-                                    wxId,
-                                    WeApi.OpenContactDestination.HOMEPAGE
-                                )
-                            }.onFailure { WeLogger.w(TAG, "打开成员资料失败: ${it.message}") }
-                        }
-
-                        override fun updateDrawState(ds: TextPaint) {
-                            ds.color = color
-                            ds.isUnderlineText = false
-                        }
-                    },
-                    start,
-                    end,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            cursor = range.last + 1
-        }
-        if (cursor < raw.length) builder.append(raw, cursor, raw.length)
-        return builder
-    }
-
     // ==================== 设置界面 ====================
 
     override fun onClick(context: ComponentActivity) {
@@ -544,7 +307,7 @@ object GroupMemberChangeNotify : ClickableFeature(),
             var leaveText by remember { mutableStateOf(leaveTemplate) }
             var kickText by remember { mutableStateOf(kickTemplate) }
             var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
-            var selected by remember { mutableStateOf(scopeGroups) }
+            var selected by remember { mutableStateOf(selectedGroups) }
 
             LaunchedEffect(Unit) {
                 groups = withContext(Dispatchers.IO) {
@@ -562,7 +325,7 @@ object GroupMemberChangeNotify : ClickableFeature(),
                             modifier = Modifier.clickable { masterState = !masterState },
                             trailingContent = { Switch(checked = masterState, onCheckedChange = null) },
                             headlineContent = { Text("开启") },
-                            supportingContent = { Text("关着时什么都不发；开着只在你选的群里发") }
+                            supportingContent = { Text("只在你选的群里，用你的账号发一条文字") }
                         )
 
                         Text("要发哪几种（框里写什么，群里就发什么）")
@@ -573,10 +336,10 @@ object GroupMemberChangeNotify : ClickableFeature(),
                             modifier = Modifier.clickable { nickOn = !nickOn },
                             trailingContent = { Switch(checked = nickOn, onCheckedChange = null) },
                             headlineContent = { Text("有人改群昵称") },
-                            supportingContent = { Text("发：{nickname} 修改群昵称：旧 → 新") }
+                            supportingContent = { Text("发：成员 修改群昵称：旧 → 新") }
                         )
 
-                        Text("可用变量：{nickname} 成员昵称、{group} 群名")
+                        Text("可用变量：{nickname} 成员昵称、{group} 群名、{time} 时间")
 
                         Text("在哪些群生效")
                         ListItem(
@@ -635,10 +398,7 @@ object GroupMemberChangeNotify : ClickableFeature(),
                         joinTemplate = joinText.ifBlank { "{nickname} 加入了群聊" }
                         leaveTemplate = leaveText.ifBlank { "{nickname} 退出了群聊" }
                         kickTemplate = kickText.ifBlank { "{nickname} 被移出了群聊" }
-                        scopeGroups = selected
-                        scopeMode = SCOPE_WHITELIST
-                        toCurrentGroup = true
-                        asSystemMessage = false
+                        this@GroupMemberChangeNotify.selectedGroups = selected
                         WeLogger.i(TAG, "settings saved: master=$masterState groups=${selected.size}")
                         onDismiss()
                     }) { Text("保存") }
@@ -648,7 +408,7 @@ object GroupMemberChangeNotify : ClickableFeature(),
         }
     }
 
-    /** 一行开关 + 选中时展开一个文本框，避免设置页堆成几百行。 */
+    /** 一行开关 + 选中时展开输入框与「群里会发」预览。 */
     @Composable
     private fun EventRow(
         label: String,
@@ -669,6 +429,18 @@ object GroupMemberChangeNotify : ClickableFeature(),
                 onValueChange = onTextChange,
                 placeholder = { Text(hint) },
                 modifier = Modifier.fillMaxWidth()
+            )
+            val preview = text.ifBlank { hint }
+                .replace("{nickname}", "张三")
+                .replace("{group}", "示例群")
+                .replace("{action}", label)
+                .replace("{operator}", "李四")
+                .replace("{time}", "20:00")
+            Text(
+                "群里会发：$preview",
+                fontSize = 12.sp,
+                color = WxPalette.textSecondary(),
+                modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
             )
         }
     }
