@@ -70,6 +70,17 @@ object GroupMemberChangeNotify : ClickableFeature(), WeDatabaseListenerApi.IInse
 
     private val sendGate = Semaphore(2)
 
+    private var lastUnparsedLogAt = 0L
+
+    /** 未识别的群系统消息只留一条抽样日志，避免刷屏。 */
+    private fun logUnparsedSystemMessage(talker: String, content: String?) {
+        val now = System.currentTimeMillis()
+        if (now - lastUnparsedLogAt < 60_000L) return
+        lastUnparsedLogAt = now
+        val sample = content?.take(80)?.replace('\n', ' ')
+        WeLogger.d(TAG, "群系统消息未识别（已跳过）：${talker.take(8)}… 内容=$sample")
+    }
+
     private var scope: CoroutineScope? = null
 
     private val handledLock = Any()
@@ -101,7 +112,13 @@ object GroupMemberChangeNotify : ClickableFeature(), WeDatabaseListenerApi.IInse
         val talker = values.getAsString("talker") ?: return
         if (!talker.isGroupChatWxId) return
 
-        val event = GroupSystemMsgParser.parse(values.getAsString("content")) ?: return
+        val rawContent = values.getAsString("content")
+        val event = GroupSystemMsgParser.parse(rawContent) ?: run {
+            // 诊断：微信改文案时关键词对不上，这里留一条日志（限频），
+            // 方便直接从 WCX 日志看出「系统消息到了但没识别」还是「根本没收到消息」。
+            logUnparsedSystemMessage(talker, rawContent)
+            return
+        }
         if (event.targets.isEmpty()) return
         if (!toCurrentGroup && !(extraEnabled && extraGroup.isNotBlank())) return
 
