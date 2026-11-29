@@ -104,7 +104,8 @@ object GroupMemberChangeNotify : ClickableFeature(),
 
     // ── 输出方式 ────────────────────────────────────────────────────────────────
     private var toCurrentGroup by WePrefs.prefOption("group_notify_to_current", true)
-    private var asSystemMessage by WePrefs.prefOption("group_notify_system_msg", true)
+    // 默认关：微信原生本来就会显示「谁退出了群」，这里只是额外插一条自己造的，非必需
+    private var asSystemMessage by WePrefs.prefOption("group_notify_system_msg", false)
     private var extraEnabled by WePrefs.prefOption("group_notify_extra_enabled", false)
     private var extraGroup by WePrefs.prefOption("group_notify_extra_group", "")
 
@@ -112,7 +113,8 @@ object GroupMemberChangeNotify : ClickableFeature(),
     private var notifyNicknameChange by WePrefs.prefOption("group_notify_nickname_change", true)
 
     // ── 生效范围 ────────────────────────────────────────────────────────────────
-    private var scopeMode by WePrefs.prefOption("group_notify_scope_mode", SCOPE_ALL)
+    // 默认「仅白名单」：用户打开功能却没选群时，任何群都不会发，避免在所有群里刷屏
+    private var scopeMode by WePrefs.prefOption("group_notify_scope_mode", SCOPE_WHITELIST)
     private var scopeGroups by WePrefs.prefOption("group_notify_scope_groups", emptySet<String>())
 
     // ── 模板 ────────────────────────────────────────────────────────────────────
@@ -544,16 +546,23 @@ object GroupMemberChangeNotify : ClickableFeature(),
                 text = {
                     DefaultColumn(scrollable = true) {
                         ListItem(
-                            modifier = Modifier.clickable { systemState = !systemState },
-                            trailingContent = { Switch(checked = systemState, onCheckedChange = null) },
-                            headlineContent = { Text("在群里插一条系统消息") },
-                            supportingContent = { Text("样式与微信原生提示一致，成员昵称可点击看资料；发在「发生变动的那个群」") }
-                        )
-                        ListItem(
                             modifier = Modifier.clickable { toCurrentState = !toCurrentState },
                             trailingContent = { Switch(checked = toCurrentState, onCheckedChange = null) },
-                            headlineContent = { Text("再往发生变动的群发一条文本") },
-                            supportingContent = { Text("就是成员加入/退出的那个群本身；文案用下面的模板，可留空不发") }
+                            headlineContent = { Text("用我的账号发一条文字消息") },
+                            supportingContent = {
+                                Text(
+                                    "谁退群/进群/被踢时，在「发生变动的那个群」里用我自己发一条文本。" +
+                                        "只对下面生效范围里的群生效，不会全群都发。"
+                                )
+                            }
+                        )
+                        ListItem(
+                            modifier = Modifier.clickable { systemState = !systemState },
+                            trailingContent = { Switch(checked = systemState, onCheckedChange = null) },
+                            headlineContent = { Text("额外插一条系统消息") },
+                            supportingContent = {
+                                Text("只给自己看：在群里插一条和微信原生同款的提示，昵称可点击看资料。一般不用开")
+                            }
                         )
                         ListItem(
                             modifier = Modifier.clickable { extraEnabledState = !extraEnabledState },
@@ -598,18 +607,19 @@ object GroupMemberChangeNotify : ClickableFeature(),
                             supportingContent = { Text("成员修改群昵称时同样提示：旧昵称 → 新昵称") }
                         )
 
-                        Text("生效范围")
+                        Text("生效范围（发文本 / 插系统消息都按这里过滤）")
                         listOf(
-                            SCOPE_ALL to "全部群",
-                            SCOPE_WHITELIST to "仅白名单",
-                            SCOPE_BLACKLIST to "排除黑名单"
-                        ).forEach { (mode, label) ->
+                            Triple(SCOPE_WHITELIST, "只在我选的群里发", "推荐：只有下面选中的群会发，其它群完全不动"),
+                            Triple(SCOPE_BLACKLIST, "除了我选的群，其它群都发", "适合只有少数几个群不想打扰"),
+                            Triple(SCOPE_ALL, "所有群都发", "不建议：所有群都会冒出这条消息")
+                        ).forEach { (mode, label, hint) ->
                             ListItem(
                                 modifier = Modifier.clickable { scopeModeState = mode },
                                 trailingContent = {
                                     Switch(checked = scopeModeState == mode, onCheckedChange = null)
                                 },
-                                headlineContent = { Text(label) }
+                                headlineContent = { Text(label) },
+                                supportingContent = { Text(hint) }
                             )
                         }
                         if (scopeModeState != SCOPE_ALL) {
@@ -630,8 +640,39 @@ object GroupMemberChangeNotify : ClickableFeature(),
                                     }
                                 },
                                 headlineContent = { Text(pickerTitle) },
-                                supportingContent = { Text("已选 ${scopeGroupsState.size} 个群") }
+                                supportingContent = {
+                                    Text(
+                                        if (scopeGroupsState.isEmpty()) {
+                                            "还没选群 —— 现在不会在任何群发消息，点这里选择"
+                                        } else {
+                                            "已选 ${scopeGroupsState.size} 个群：点这里修改"
+                                        }
+                                    )
+                                }
                             )
+                            // 单选快捷入口：只想盯一个群时不用进多选列表
+                            if (scopeModeState == SCOPE_WHITELIST) {
+                                ListItem(
+                                    modifier = Modifier.clickable {
+                                        showComposeDialog(context) {
+                                            SingleContactSelector(
+                                                title = "快速加一个群",
+                                                contacts = groups.filter { it.wxId !in scopeGroupsState },
+                                                initialSelectedWxId = null,
+                                                onDismiss = onDismiss,
+                                                onConfirm = { selected ->
+                                                    if (selected.isNotBlank()) {
+                                                        scopeGroupsState = scopeGroupsState + selected
+                                                    }
+                                                    onDismiss()
+                                                }
+                                            )
+                                        }
+                                    },
+                                    headlineContent = { Text("＋ 快速加一个群") },
+                                    supportingContent = { Text("只盯一个群时用这个，点一次就加进名单") }
+                                )
+                            }
                         }
 
                         Text("提示文案模板（可用变量：{nickname} 成员昵称、{group} 群名、{action} 动作、{operator} 操作者）")
