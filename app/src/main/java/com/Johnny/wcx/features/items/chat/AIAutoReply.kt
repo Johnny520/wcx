@@ -119,6 +119,14 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private var replyPrefix by prefOption("ai_reply_prefix", "[AI回复] ")
     private var replyDelay by prefOption("ai_reply_delay", 1000)
 
+    /**
+     * 熄屏时是否也自动回复。
+     *
+     * 默认开：多数人希望「任何时候都能自动回复」，熄屏后手机放兜里也在跑。
+     * 关掉则只在屏幕亮着时回（早期的固定行为，避免夜里无人值守时往外发消息）。
+     */
+    private var replyWhenScreenOff by prefOption("ai_reply_when_screen_off", true)
+
     private var triggerMode by prefOption("ai_reply_trigger_mode", 0)
     private var enabledGroups by prefOption("ai_reply_enabled_groups", emptySet<String>())
     private var useWhitelist by prefOption("ai_reply_use_group_whitelist", true)
@@ -336,6 +344,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
             var showFavMenu by remember { mutableStateOf(false) }
             var localPrivateChatMode by remember { mutableStateOf(privateChatMode) }
             var localAllowStranger by remember { mutableStateOf(allowStrangerPrivateReply) }
+            var localReplyScreenOff by remember { mutableStateOf(replyWhenScreenOff) }
             var showDebugLog by remember { mutableStateOf(false) }
             var fetchedModels by remember { mutableStateOf(listOf<String>()) }
             var fetchingModels by remember { mutableStateOf(false) }
@@ -589,6 +598,15 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                 headlineContent = { Text("群聊自动回复") }
                             )
 
+                            ListItem(
+                                modifier = Modifier.clickable { localReplyScreenOff = !localReplyScreenOff },
+                                trailingContent = {
+                                    Switch(checked = localReplyScreenOff, onCheckedChange = null)
+                                },
+                                headlineContent = { Text("熄屏也自动回复") },
+                                supportingContent = { Text("默认开启：手机锁屏、放进口袋时也会自动回复") }
+                            )
+
                             if (localEnableGroup) {
                                 Text(
                                     "触发条件",
@@ -678,6 +696,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             useWhitelist = localUseWhitelist
                             privateChatMode = localPrivateChatMode
                             allowStrangerPrivateReply = localAllowStranger
+                            replyWhenScreenOff = localReplyScreenOff
                             showToast("设置已保存")
                             onDismiss()
                         }) { Text("保存") }
@@ -956,9 +975,9 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
             if (isStranger && !allowStrangerPrivateReply) return
         }
 
-        // ── 熄屏检查：屏幕关闭时不应自动回复 ──────────────────────────────────
-        if (!isScreenOn()) {
-            WeLogger.i(TAG, "Screen off, skipping auto-reply for $talker")
+        // ── 熄屏检查：只有用户关掉「熄屏也自动回复」时才跳过 ──────────────────
+        if (!replyWhenScreenOff && !isScreenOn()) {
+            WeLogger.i(TAG, "Screen off, skipping auto-reply for $talker (可在设置里打开「熄屏也自动回复」)")
             return
         }
 
@@ -968,7 +987,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
                 // ── 发送前二次检查 ────────────────────────────────────────────
                 // ① 屏幕是否仍亮着
-                if (!isScreenOn()) {
+                if (!replyWhenScreenOff && !isScreenOn()) {
                     WeLogger.i(TAG, "Screen off after delay, skipping reply for $talker")
                     return@runCatching
                 }

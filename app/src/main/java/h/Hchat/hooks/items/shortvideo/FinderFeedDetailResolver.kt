@@ -24,6 +24,53 @@ internal class FinderFeedDetailResolver private constructor(
 ) {
     private val cache = ConcurrentHashMap<String, CachedFeed>()
 
+    /**
+     * 按目标构造器的实际参数个数构造请求对象。
+     *
+     * 4 参版本（8.0.79 及更早）直接传值；参数膨胀后的版本（8.0.80+）把前 4 个关键参数填上，
+     * 其余交给 Kotlin 默认参数（mask 位全部置 1），避免自己瞎猜 30 多个字段的含义。
+     */
+    private fun buildRequestInstance(
+        feedId: Long,
+        nonceId: String,
+        commentScene: Int,
+        clientId: Int,
+    ): Any? {
+        val types = requestConstructor.parameterTypes
+        val args = arrayOfNulls<Any?>(types.size)
+        args[0] = feedId
+        args[1] = nonceId
+        args[2] = commentScene
+        if (types.size > 3) args[3] = clientId
+        for (i in 4 until types.size) args[i] = defaultArgFor(types[i])
+
+        // Kotlin 合成构造器末尾是 (int mask, DefaultConstructorMarker)：mask 第 i 位为 1 表示第 i 个参数用默认值。
+        if (types.size >= 6 &&
+            types[types.size - 2] == java.lang.Integer.TYPE &&
+            types[types.size - 1].name == "kotlin.jvm.internal.DefaultConstructorMarker"
+        ) {
+            args[types.size - 2] = -1 shl 4
+            args[types.size - 1] = null
+        }
+
+        return runCatching { requestConstructor.newInstance(*args) }.getOrElse { e ->
+            HLog.e("$TAG 创建视频号详情请求实例失败: ${e.message}", e)
+            null
+        }
+    }
+
+    private fun defaultArgFor(type: Class<*>): Any? = when (type) {
+        java.lang.Long.TYPE -> 0L
+        java.lang.Integer.TYPE -> 0
+        java.lang.Short.TYPE -> 0.toShort()
+        java.lang.Byte.TYPE -> 0.toByte()
+        java.lang.Boolean.TYPE -> false
+        java.lang.Float.TYPE -> 0f
+        java.lang.Double.TYPE -> 0.0
+        java.lang.Character.TYPE -> ' '
+        else -> null
+    }
+
     fun resolve(objectId: String, objectNonceId: String, commentScene: Int): Any? {
         if (objectId.isBlank() || objectNonceId.isBlank()) return null
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -40,12 +87,11 @@ internal class FinderFeedDetailResolver private constructor(
             HLog.e("$TAG 视频号 objectId 无效: $objectId")
             return null
         }
-        val scene = KavaReflector.newInstance(
-            requestConstructor,
-            feedId,
-            objectNonceId,
-            commentScene.takeIf { it > 0 } ?: DEFAULT_COMMENT_SCENE,
-            System.identityHashCode(this)
+        val scene = buildRequestInstance(
+            feedId = feedId,
+            nonceId = objectNonceId,
+            commentScene = commentScene.takeIf { it > 0 } ?: DEFAULT_COMMENT_SCENE,
+            clientId = System.identityHashCode(this)
         ) ?: run {
             HLog.e("$TAG 创建视频号详情请求失败: objectId=$objectId")
             return null
@@ -158,15 +204,21 @@ internal class FinderFeedDetailResolver private constructor(
             return candidates.singleOrNull()
         }
 
+        /**
+         * 视频号详情请求构造器。
+         *
+         * 8.0.78 / 8.0.79 是 4 参 `(long feedId, String nonceId, int scene, int clientId)`；
+         * 8.0.80 起同一个 cgi 的构造器膨胀到 30+ 个参数（Kotlin data class，末尾多出
+         * `int mask + DefaultConstructorMarker`），精确 4 参匹配会得到 count=0，
+         * 于是「视频号详情解析」任务每次安装都失败。这里只校验前 4 个关键参数。
+         */
         private fun isRequestConstructor(constructor: Constructor<*>): Boolean {
-            return constructor.parameterTypes.contentEquals(
-                arrayOf(
-                    java.lang.Long.TYPE,
-                    String::class.java,
-                    java.lang.Integer.TYPE,
-                    java.lang.Integer.TYPE
-                )
-            )
+            val types = constructor.parameterTypes
+            if (types.size < 4) return false
+            return types[0] == java.lang.Long.TYPE &&
+                types[1] == String::class.java &&
+                types[2] == java.lang.Integer.TYPE &&
+                types[3] == java.lang.Integer.TYPE
         }
 
         private fun isCallbackMethod(method: Method, owner: Class<*>): Boolean {
