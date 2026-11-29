@@ -141,6 +141,10 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
     // Badge label; upstream reads it from a string resource.
     private const val BADGE_TEXT = "已撤回"
 
+    /** type 的高 16 位是 flag，低 16 位才是真实消息类型；8.0.80 自己撤回把低位换成 10002。 */
+    private const val MSG_TYPE_LOW_MASK = 0xFFFF
+    private val RECALL_TYPE_LOWS = setOf(10000, 10002)
+
     private const val STYLE_BADGE = "badge"
     private const val STYLE_LEGACY = "legacy"
     private const val LEGACY_TIME_FORMAT = "yyyy/MM/dd HH:mm:ss"
@@ -311,7 +315,8 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
             return
         }
 
-        if (asIntValue(row["type"]) == MessageType.SYSTEM.code) {
+        val rowTypeLow = asIntValue(row["type"]) and MSG_TYPE_LOW_MASK
+        if (rowTypeLow == MessageType.SYSTEM.code || rowTypeLow in RECALL_TYPE_LOWS) {
             // 说明这个 id 指到的是「撤回提示」那条系统消息，不是被撤回的原消息 —— 不能拿它插提示。
             WeLogger.w(TAG, "markRecalled: srvId=$msgSvrId hit a system message, skip")
             return
@@ -374,12 +379,16 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
         // XML 明确写了「你撤回了一条消息」→ 按开关决定放不放
         if (selfHint) return recallOutgoing
         if (msgSvrId == 0L) return true
-        val isSend = runCatching {
+        val row = runCatching {
             WeDatabaseApi.executeQuery(
-                "SELECT isSend FROM message WHERE msgSvrId = ?",
+                "SELECT isSend,type FROM message WHERE msgSvrId = ?",
                 arrayOf<Any>(msgSvrId.toString())
-            ).firstOrNull()?.get("isSend")?.let { asSelfSent(it) }
+            ).firstOrNull()
         }.getOrNull()
+        val isSend = row?.get("isSend")?.let { asSelfSent(it) }
+        // 行已经就地改写成撤回提示（type 低位 10000/10002）→ 就是自己撤回的那条。
+        val rowTypeLow = row?.get("type")?.let { asIntValue(it) and MSG_TYPE_LOW_MASK }
+        if (rowTypeLow != null && rowTypeLow in RECALL_TYPE_LOWS) return recallOutgoing
         return when (isSend) {
             null -> true
             true -> recallOutgoing
@@ -430,12 +439,19 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
         whereArgs: Array<String>?,
     ) {
         val content = runCatching { values.getAsString("content") }.getOrNull().orEmpty()
-        if (!content.contains("撤回") && !content.contains("revokemsg", ignoreCase = true)) return
+        // 8.0.80 自己撤回时 content 可能一字不改，只把 type 的低 16 位改成 10002 并把 isSend 清 0，
+        // 所以不能只靠「content 里有没有撤回二字」判断，否则纯文本消息永远拦不下来。
+        val newTypeLow = runCatching { values.getAsInteger("type") }.getOrNull()
+            ?.and(MSG_TYPE_LOW_MASK)
+        val looksLikeRecall = (newTypeLow != null && newTypeLow in RECALL_TYPE_LOWS) ||
+            content.contains("撤回") || content.contains("revokemsg", ignoreCase = true)
+        if (!looksLikeRecall) return
 
         val msgId = extractMsgId(whereClause, whereArgs) ?: return
         val raw = rawRowCache[msgId] ?: queryRawRow(msgId)?.also { rawRowCache[msgId] = it } ?: return
-        // 原始行本来就是系统消息 → 不是「正常消息被改写」，不要动。
-        if (asIntValue(raw["type"]) == MessageType.SYSTEM.code) return
+        // 原始行本来就是系统消息（或已经是一条撤回提示）→ 不是「正常消息被改写」，不要动。
+        val rawTypeLow = asIntValue(raw["type"]) and MSG_TYPE_LOW_MASK
+        if (rawTypeLow == MessageType.SYSTEM.code || rawTypeLow in RECALL_TYPE_LOWS) return
 
         val isSend = asSelfSent(raw["isSend"])
         if (isSend && !recallOutgoing) {
