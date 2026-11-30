@@ -34,23 +34,44 @@ class GroupLeaveMonitorRuntime(
     private val inviteCountLock = Any()
     private val atPattern = Regex("\\[AtWx=([^\\]]+)]")
 
+    /** 订阅状态：DexReady 之前微信 API 还没解析完，install 会被调用第二次补齐。 */
+    @Volatile
+    private var changeApiSubscribed = false
+
+    @Volatile
+    private var observeApiSubscribed = false
+
+    /**
+     * 幂等安装。WCX 的引导是在 DexKit 任务里装的 Feature，那时 chatroomChanges() 可能还没解析出来，
+     * 所以 Feature 会在 Events.DexReady 后重新调用一次这里，把没订上的部分补上。
+     */
     fun install(track: (Any?) -> Unit) {
-        val changeApi = WeChatApis.contact().chatroomChanges() ?: WeChatApis.chatroomChanges()
-        if (changeApi != null) {
-            track(changeApi.subscribe { change ->
-                handleChatroomChange(change)
-            })
-        } else {
-            logger("群聊变更 API 未就绪", null)
+        if (!changeApiSubscribed) {
+            val changeApi = runCatching {
+                WeChatApis.contact().chatroomChanges() ?: WeChatApis.chatroomChanges()
+            }.getOrNull()
+            if (changeApi != null) {
+                runCatching {
+                    track(changeApi.subscribe { change -> handleChatroomChange(change) })
+                    changeApiSubscribed = true
+                }.onFailure { logger("群聊变更订阅失败", it) }
+            } else {
+                logger("群聊变更 API 未就绪", null)
+            }
         }
-        val observeApi = runCatching { WeChatApis.messageObserve() }.getOrNull()
-        if (observeApi != null && observeApi.isAvailable()) {
-            runCatching { observeApi.install() }
-                .onFailure { logger("邀请详情消息监听安装失败", it) }
-            track(observeApi.subscribe { message ->
-                handleObservedMessage(message)
-            })
+
+        if (!observeApiSubscribed) {
+            val observeApi = runCatching { WeChatApis.messageObserve() }.getOrNull()
+            if (observeApi != null && observeApi.isAvailable()) {
+                runCatching { observeApi.install() }
+                    .onFailure { logger("邀请详情消息监听安装失败", it) }
+                runCatching {
+                    track(observeApi.subscribe { message -> handleObservedMessage(message) })
+                    observeApiSubscribed = true
+                }.onFailure { logger("消息监听订阅失败", it) }
+            }
         }
+
         preloadSnapshots()
     }
 
