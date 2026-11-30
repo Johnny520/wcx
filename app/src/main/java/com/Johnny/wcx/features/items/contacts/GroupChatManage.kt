@@ -124,6 +124,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
+            val closeRoot: () -> Unit = onDismiss
             var allGroups by remember { mutableStateOf<List<String>>(emptyList()) }
             var reminderGroups by remember { mutableStateOf(listenGroupsOf(context)) }
             var kickGroups by remember { mutableStateOf(kickSet()) }
@@ -269,7 +270,17 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                         SectionTitle("单个群")
                         ActionRow("选择一个群单独配置") {
                             onDismiss()
-                            pickGroupThen(context) { gid -> showGroupDialog(context, gid) }
+                            pickGroupThen(context) { gid ->
+                                // 先关掉总览再打开单群页，避免「弹窗套弹窗」，返回时只需按一次
+                                runCatching { closeRoot() }
+                                runCatching {
+                                    context.window?.decorView?.postDelayed({
+                                        showGroupDialog(context, gid) { onClick(context) }
+                                    }, 150L)
+                                }.onFailure {
+                                    showGroupDialog(context, gid) { onClick(context) }
+                                }
+                            }
                         }
                         ListItem(
                             headlineContent = { Text("也可以在「群设置 - 群聊管理」里配置") }
@@ -319,7 +330,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     // ==================== 单群配置页 ====================
 
-    private fun showGroupDialog(ctx: Context, groupId: String) {
+    private fun showGroupDialog(ctx: Context, groupId: String, onBack: (() -> Unit)? = null) {
         showComposeDialog(ctx) {
             var remindOn by remember { mutableStateOf(groupId in listenGroupsOf(ctx)) }
             var kickOn by remember { mutableStateOf(groupId in kickSet()) }
@@ -342,6 +353,10 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                 title = { Text("群聊管理") },
                 text = {
                     DefaultColumn(scrollable = true) {
+                        ActionRow("‹ 返回") {
+                            onDismiss()
+                            onBack?.invoke()
+                        }
                         ListItem(headlineContent = {
                             Text(displayName, fontWeight = FontWeight.Bold)
                         })

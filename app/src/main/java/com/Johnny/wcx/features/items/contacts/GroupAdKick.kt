@@ -451,7 +451,9 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     // ==================== 设置界面 ====================
 
     override fun onClick(context: ComponentActivity) {
-        showComposeDialog(context) {
+        val activity: ComponentActivity = context
+        showComposeDialog(activity) {
+            val closeRoot: () -> Unit = onDismiss
             var typesState by remember { mutableStateOf(enabledTypes()) }
             var modeState by remember { mutableStateOf(globalMode()) }
             var groupsState by remember { mutableStateOf(enabledGroups()) }
@@ -481,7 +483,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                     DefaultColumn(scrollable = true) {
                         ListItem(
                             modifier = Modifier.clickable {
-                                showComposeDialog(context) {
+                                showComposeDialog(activity) {
                                     ContactsSelector(
                                         title = "选择生效的群聊",
                                         contacts = groups,
@@ -617,7 +619,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
                         ListItem(
                             modifier = Modifier.clickable {
-                                showComposeDialog(context) {
+                                showComposeDialog(activity) {
                                     ContactsSelector(
                                         title = "排除成员（不处理）",
                                         contacts = groups.flatMap { g ->
@@ -638,7 +640,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
                         ListItem(
                             modifier = Modifier.clickable {
-                                showComposeDialog(context) {
+                                showComposeDialog(activity) {
                                     ContactsSelector(
                                         title = "选择群，单独配置",
                                         contacts = groups,
@@ -647,7 +649,15 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                         onConfirm = { selected ->
                                             onDismiss()
                                             val gid = selected.firstOrNull()
-                                            if (gid != null) openGroupConfig(context, gid)
+                                            if (gid != null) {
+                                                // 先关主面板，再打开单群规则，避免多层弹窗后退不出去
+                                                runCatching { closeRoot() }
+                                                runCatching {
+                                                    activity.window?.decorView?.postDelayed({
+                                                        openGroupConfig(activity, gid) { onClick(activity) }
+                                                    }, 150L)
+                                                }.onFailure { openGroupConfig(activity, gid) { onClick(activity) } }
+                                            }
                                         }
                                     )
                                 }
@@ -688,8 +698,9 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     /**
      * 单群单独配置。供「群聊管理」单群页直接跳转。
      */
-    fun openGroupConfig(context: ComponentActivity, groupId: String) {
-        showComposeDialog(context) {
+    fun openGroupConfig(context: ComponentActivity, groupId: String, onBack: (() -> Unit)? = null) {
+        val activity: ComponentActivity = context
+        showComposeDialog(activity) {
             var custom by remember { mutableStateOf(hasGroupOverride(groupId)) }
             var modeState by remember { mutableStateOf(modeFor(groupId)) }
             var limitState by remember { mutableStateOf(limitFor(groupId).toString()) }
@@ -699,6 +710,13 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 title = { Text("本群规则") },
                 text = {
                     DefaultColumn(scrollable = true) {
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                onDismiss()
+                                onBack?.invoke()
+                            },
+                            headlineContent = { Text("‹ 返回群广告清理") }
+                        )
                         ListItem(
                             modifier = Modifier.clickable { custom = !custom },
                             headlineContent = { Text("本群单独配置") },
