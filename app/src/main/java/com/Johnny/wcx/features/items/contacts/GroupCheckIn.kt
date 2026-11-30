@@ -61,7 +61,7 @@ object GroupCheckIn : ClickableFeature(), WeDatabaseListenerApi.IInsertListener 
 
     private const val TEXT_MSG_TYPE = 1
     private const val DEFAULT_WORDS = "签到"
-    private const val DEFAULT_REPLY = "签到成功，本月第 {count} 次"
+    private const val DEFAULT_REPLY = "签到成功，本月第 %count% 次"
 
     private var scope: CoroutineScope? = null
 
@@ -106,8 +106,8 @@ object GroupCheckIn : ClickableFeature(), WeDatabaseListenerApi.IInsertListener 
             runCatching {
                 val count = bump(talker, sender)
                 val template = replyTemplate()
-                val reply = template.replace("{count}", count.toString())
-                    .replace("{name}", sender)
+                val reply = template.replace("%count%", count.toString())
+                    .replace("%name%", sender)
                 if (reply.isNotBlank()) {
                     withContext(Dispatchers.IO) { WeMessageApi.sendText(talker, reply) }
                 }
@@ -207,7 +207,7 @@ object GroupCheckIn : ClickableFeature(), WeDatabaseListenerApi.IInsertListener 
                             label = { Text("回复文案") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Text("{count} 本月次数 · {name} 签到人")
+                        Text("%count% 本月次数 · %name% 签到人")
                     }
                 },
                 confirmButton = {

@@ -100,6 +100,7 @@ object ContactExport : ClickableFeature() {
                 var groupCount = 0
 
                 FileWriter(file, Charsets.UTF_8).use { writer ->
+                    writer.write("\uFEFF")
                     writer.write("类型,微信ID,昵称,备注,微信号\n")
                     if (withFriends) {
                         val friends = WeDatabaseApi.getContacts()

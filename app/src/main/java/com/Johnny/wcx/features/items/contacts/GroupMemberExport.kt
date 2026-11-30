@@ -117,6 +117,7 @@ object GroupMemberExport : ClickableFeature() {
         val file = File(dir, "wcx_group_${safeName}_${System.currentTimeMillis()}.csv")
 
         FileWriter(file, Charsets.UTF_8).use { writer ->
+            writer.write("\uFEFF")
             writer.write("微信ID,昵称,群昵称,微信号,备注\n")
             members.forEach { m ->
                 val groupNick = groupNicknames[m.wxId].orEmpty()

@@ -260,6 +260,7 @@ object ExportChatHistory : ClickableFeature() {
     private fun exportAsCsv(writer: FileWriter, wxIds: Set<String>) {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
 
+        writer.write("\uFEFF")
         writer.write("对话ID,对话名称,消息ID,发送时间,发送方,消息类型,内容")
         writer.write("\n")
 
