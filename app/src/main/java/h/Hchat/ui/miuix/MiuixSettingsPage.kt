@@ -1135,7 +1135,10 @@ object MiuixSettingsPage {
                 if (componentActivity != null) {
                     val callback = object : androidx.activity.OnBackPressedCallback(true) {
                         override fun handleOnBackPressed() {
-                            if (!::page.isInitialized || page.parent == null) {
+                            // 注意：匿名对象内不能写 ::page.isInitialized（K2 不支持对局部变量的引用），
+                            // 用 try 包住，未初始化时会被捕获。
+                            val attached = runCatching { page.parent != null }.getOrDefault(false)
+                            if (!attached) {
                                 isEnabled = false
                                 return
                             }
@@ -1157,7 +1160,8 @@ object MiuixSettingsPage {
             val keyHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val event = param.args.firstOrNull { it is KeyEvent } as? KeyEvent ?: return
-                    if (event.keyCode != KeyEvent.KEYCODE_BACK || page.parent == null) return
+                    if (event.keyCode != KeyEvent.KEYCODE_BACK) return
+                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
                     if (event.action == KeyEvent.ACTION_UP) {
                         handleBack()
                     }
@@ -1166,7 +1170,7 @@ object MiuixSettingsPage {
             }
             val pressedHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (page.parent == null) return
+                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
                     handleBack()
                     param.result = null
                 }
