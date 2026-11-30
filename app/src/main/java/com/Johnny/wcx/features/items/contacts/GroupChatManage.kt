@@ -126,14 +126,15 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         showComposeDialog(context) {
             val closeRoot: () -> Unit = onDismiss
             var allGroups by remember { mutableStateOf<List<String>>(emptyList()) }
-            var reminderGroups by remember { mutableStateOf(listenGroupsOf(context)) }
+            var noticeOn by remember { mutableStateOf(noticeEnabled(context)) }
+            var reminderGroups by remember { mutableStateOf(noticeGroups(context)) }
             var kickGroups by remember { mutableStateOf(kickSet()) }
             var autoKickGroups by remember { mutableStateOf(autoKickSet()) }
             var adKickGroups by remember { mutableStateOf(adKickSet()) }
             var checkInGroups by remember { mutableStateOf(checkInSet()) }
 
-            var joinText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_JOIN_TEXT, GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT)) }
-            var leaveText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_LEFT_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT)) }
+            var joinText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_INVITE_NOTICE_TEXT, GroupLeaveMonitorSettings.DEFAULT_INVITE_NOTICE_TEXT)) }
+            var leaveText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_LEAVE_NOTICE_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEAVE_NOTICE_TEXT)) }
             var inviteDetail by remember { mutableStateOf(hbool(context, GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, false)) }
             var delayText by remember { mutableStateOf(hint(context, GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, 0).toString()) }
             var kickWords by remember { mutableStateOf(pref(GK_KEYWORDS, "")) }
@@ -154,15 +155,16 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                 text = {
                     DefaultColumn(scrollable = true) {
                         Text(
-                            "共 ${allGroups.size} 个群 · 提醒 ${reminderGroups.size} · 踢人 ${kickGroups.size} · 自动移出 ${autoKickGroups.size} · 广告清理 ${adKickGroups.size} · 签到 ${checkInGroups.size}",
+                            "共 ${allGroups.size} 个群 · 提醒 ${if (noticeOn) "全部" else "${reminderGroups.size} 个"} · 踢人 ${kickGroups.size} · 自动移出 ${autoKickGroups.size} · 广告清理 ${adKickGroups.size} · 签到 ${checkInGroups.size}",
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
 
                         SectionTitle("批量应用到所有群")
                         ActionRow("进退群提醒：全部开启") {
+                            enableNoticeAll(context)
+                            noticeOn = true
                             reminderGroups = allGroups.toSet()
-                            writeListenGroups(context, allGroups.toSet())
-                            showToast(context, "已对 ${allGroups.size} 个群开启")
+                            showToast(context, "已对所有群开启提醒")
                         }
                         ActionRow("关键词踢人：全部开启") {
                             kickGroups = allGroups.toSet()
@@ -185,8 +187,9 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             showToast(context, "已对 ${allGroups.size} 个群开启")
                         }
                         ActionRow("全部关闭") {
+                            disableNoticeAll(context)
+                            noticeOn = false
                             reminderGroups = emptySet()
-                            writeListenGroups(context, emptySet())
                             kickGroups = emptySet()
                             WePrefs.putStringSet(GK_GROUPS, emptySet())
                             autoKickGroups = emptySet()
@@ -332,14 +335,14 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     private fun showGroupDialog(ctx: Context, groupId: String, onBack: (() -> Unit)? = null) {
         showComposeDialog(ctx) {
-            var remindOn by remember { mutableStateOf(groupId in listenGroupsOf(ctx)) }
+            var remindOn by remember { mutableStateOf(groupInNotice(ctx, groupId)) }
             var kickOn by remember { mutableStateOf(groupId in kickSet()) }
             var autoKickOn by remember { mutableStateOf(groupId in autoKickSet()) }
             var adKickOn by remember { mutableStateOf(groupId in adKickSet()) }
             var checkInOn by remember { mutableStateOf(groupId in checkInSet()) }
 
-            var joinText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_JOIN_TEXT, GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT)) }
-            var leaveText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_LEFT_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT)) }
+            var joinText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_INVITE_NOTICE_TEXT, GroupLeaveMonitorSettings.DEFAULT_INVITE_NOTICE_TEXT)) }
+            var leaveText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_LEAVE_NOTICE_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEAVE_NOTICE_TEXT)) }
             var inviteDetail by remember { mutableStateOf(hbool(ctx, GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, false)) }
             var delayText by remember { mutableStateOf(hint(ctx, GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, 0).toString()) }
             var kickWords by remember { mutableStateOf(pref(GK_KEYWORDS, "")) }
@@ -488,6 +491,87 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
     private fun prefs(context: Context) =
         HchatStorage.preferences(context, GroupLeaveMonitorSettings.PREFS_NAME)
 
+    // ── 提醒（GroupLeaveMonitor 真实键）────────────────────────────────────
+    // 之前这里误用了「自动回复」的 KEY_LISTEN_GROUPS 和 KEY_JOIN_TEXT/KEY_LEFT_TEXT，
+    // 结果是在群聊管理里勾了群、改了文案，实际提醒的关键（KEY_ENABLE / KEY_NOTICE_SCOPE /
+    // KEY_NOTICE_GROUPS / KEY_LEAVE_NOTICE_TEXT / KEY_INVITE_NOTICE_TEXT）一个都没动。
+
+    private fun monitorPrefs(context: Context) =
+        HchatStorage.preferences(context, GroupLeaveMonitorSettings.PREFS_NAME)
+
+    private fun noticeEnabled(context: Context): Boolean = runCatching {
+        monitorPrefs(context).getBoolean(GroupLeaveMonitorSettings.KEY_ENABLE, false)
+    }.getOrDefault(false)
+
+    private fun noticeScope(context: Context): String = runCatching {
+        monitorPrefs(context).getString(
+            GroupLeaveMonitorSettings.KEY_NOTICE_SCOPE,
+            GroupLeaveMonitorSettings.NOTICE_SCOPE_ALL
+        ).orEmpty()
+    }.getOrDefault(GroupLeaveMonitorSettings.NOTICE_SCOPE_ALL)
+
+    private fun noticeGroups(context: Context): Set<String> = runCatching {
+        monitorPrefs(context).getString(GroupLeaveMonitorSettings.KEY_NOTICE_GROUPS, "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** 该群当前是否在提醒范围内 */
+    private fun groupInNotice(context: Context, groupId: String): Boolean {
+        if (!noticeEnabled(context)) return false
+        if (noticeScope(context) == GroupLeaveMonitorSettings.NOTICE_SCOPE_ALL) return true
+        return groupId in noticeGroups(context)
+    }
+
+    /** 单群开启/关闭提醒：开启会把范围切成「指定群」并确保总开关打开 */
+    private fun setGroupNotice(context: Context, groupId: String, on: Boolean) {
+        runCatching {
+            val ed = monitorPrefs(context).edit()
+            if (on) {
+                ed.putBoolean(GroupLeaveMonitorSettings.KEY_ENABLE, true)
+                ed.putString(
+                    GroupLeaveMonitorSettings.KEY_NOTICE_SCOPE,
+                    GroupLeaveMonitorSettings.NOTICE_SCOPE_SPECIFIC
+                )
+                ed.putString(
+                    GroupLeaveMonitorSettings.KEY_NOTICE_GROUPS,
+                    (noticeGroups(context) + groupId).joinToString(",")
+                )
+            } else {
+                ed.putString(
+                    GroupLeaveMonitorSettings.KEY_NOTICE_SCOPE,
+                    GroupLeaveMonitorSettings.NOTICE_SCOPE_SPECIFIC
+                )
+                ed.putString(
+                    GroupLeaveMonitorSettings.KEY_NOTICE_GROUPS,
+                    (noticeGroups(context) - groupId).joinToString(",")
+                )
+            }
+            ed.apply()
+        }.onFailure { WeLogger.e(TAG, "setGroupNotice failed", it) }
+    }
+
+    /** 全部开启提醒 */
+    private fun enableNoticeAll(context: Context) {
+        runCatching {
+            monitorPrefs(context).edit()
+                .putBoolean(GroupLeaveMonitorSettings.KEY_ENABLE, true)
+                .putString(
+                    GroupLeaveMonitorSettings.KEY_NOTICE_SCOPE,
+                    GroupLeaveMonitorSettings.NOTICE_SCOPE_ALL
+                )
+                .apply()
+        }.onFailure { WeLogger.e(TAG, "enableNoticeAll failed", it) }
+    }
+
+    /** 全部关闭提醒 */
+    private fun disableNoticeAll(context: Context) {
+        runCatching {
+            monitorPrefs(context).edit()
+                .putBoolean(GroupLeaveMonitorSettings.KEY_ENABLE, false)
+                .apply()
+        }.onFailure { WeLogger.e(TAG, "disableNoticeAll failed", it) }
+    }
+
     private fun listenGroupsOf(context: Context): Set<String> = runCatching {
         prefs(context).getString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, "")
             .orEmpty()
@@ -547,10 +631,18 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         checkInWords: String, checkInReply: String
     ) {
         runCatching {
-            val editor = prefs(context).edit()
-            editor.putString(GroupLeaveMonitorSettings.KEY_JOIN_TEXT, joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT })
-            editor.putString(GroupLeaveMonitorSettings.KEY_LEFT_TEXT, leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT })
+            val editor = monitorPrefs(context).edit()
+            // 提醒文案（真正决定群里那条提示长什么样）
+            editor.putString(
+                GroupLeaveMonitorSettings.KEY_INVITE_NOTICE_TEXT,
+                joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_INVITE_NOTICE_TEXT }
+            )
+            editor.putString(
+                GroupLeaveMonitorSettings.KEY_LEAVE_NOTICE_TEXT,
+                leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEAVE_NOTICE_TEXT }
+            )
             editor.putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, inviteDetail)
+            // 自动回复的延迟仍然由 GroupLeaveMonitor 消费
             editor.putInt(GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, (delayText.toIntOrNull() ?: 0).coerceIn(0, 600))
             editor.apply()
 
@@ -576,9 +668,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         kickWords: String, autoKickWords: String, adWarnLimit: String, checkInWords: String
     ) {
         runCatching {
-            val listen = listenGroupsOf(context).toMutableSet()
-            if (remindOn) listen.add(groupId) else listen.remove(groupId)
-            writeListenGroups(context, listen)
+            setGroupNotice(context, groupId, remindOn)
 
             toggleSet(GK_GROUPS, groupId, kickOn)
             toggleSet(KEY_AUTOKICK, groupId, autoKickOn)
@@ -586,8 +676,14 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             toggleSet(KEY_CHECKIN, groupId, checkInOn)
 
             val editor = prefs(context).edit()
-            editor.putString(GroupLeaveMonitorSettings.KEY_JOIN_TEXT, joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT })
-            editor.putString(GroupLeaveMonitorSettings.KEY_LEFT_TEXT, leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT })
+            editor.putString(
+                GroupLeaveMonitorSettings.KEY_INVITE_NOTICE_TEXT,
+                joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_INVITE_NOTICE_TEXT }
+            )
+            editor.putString(
+                GroupLeaveMonitorSettings.KEY_LEAVE_NOTICE_TEXT,
+                leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEAVE_NOTICE_TEXT }
+            )
             editor.putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, inviteDetail)
             editor.putInt(GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, (delayText.toIntOrNull() ?: 0).coerceIn(0, 600))
             editor.apply()
