@@ -110,7 +110,10 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     private fun showOverviewDialog(activity: Activity) {
         showComposeDialog(activity) {
-            var groups by remember { mutableStateOf(listenSet(activity).toList()) }
+            // 群名要查库，只算一次；重组时直接用缓存，避免每帧查 DB 卡顿
+            var groups by remember {
+                mutableStateOf(listenSet(activity).map { it to groupName(it) })
+            }
 
             AlertDialogContent(
                 title = { Text("群聊管理") },
@@ -120,16 +123,16 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                         if (groups.isEmpty()) {
                             ListItem(headlineContent = { Text("暂无") })
                         } else {
-                            groups.forEach { g ->
+                            groups.forEach { (g, name) ->
                                 ListItem(
                                     modifier = Modifier.clickable {
                                         val set = listenSet(activity)
                                         set.remove(g)
                                         writeListenGroups(activity, set)
-                                        groups = set.toList()
-                                        showToast("已移出" + groupName(g))
+                                        groups = groups.filterNot { it.first == g }
+                                        showToast("已移出" + name)
                                     },
-                                    headlineContent = { Text(groupName(g)) },
+                                    headlineContent = { Text(name) },
                                     supportingContent = { Text("点击移出") }
                                 )
                             }
@@ -157,13 +160,14 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             var autoKickOn by remember { mutableStateOf(isInSet(KEY_AUTOKICK, groupId)) }
             var adKickOn by remember { mutableStateOf(isInSet(KEY_ADKICK, groupId)) }
             var checkInOn by remember { mutableStateOf(isInSet(KEY_CHECKIN, groupId)) }
+            val displayName = remember(groupId) { groupName(groupId) }
 
             AlertDialogContent(
                 title = { Text("群聊管理") },
                 text = {
                     DefaultColumn(scrollable = true) {
                         ListItem(headlineContent = {
-                            Text(groupName(groupId), fontWeight = FontWeight.Bold)
+                            Text(displayName, fontWeight = FontWeight.Bold)
                         })
 
                         SectionTitle("提醒")
