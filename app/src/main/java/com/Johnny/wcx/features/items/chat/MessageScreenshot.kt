@@ -31,6 +31,9 @@ object MessageScreenshot : SwitchFeature(), WeChatMessageContextMenuApi.IMenuIte
 
     private const val TAG = "MessageScreenshot"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     override fun onEnable() {
         WeChatMessageContextMenuApi.addProvider(this)
     }

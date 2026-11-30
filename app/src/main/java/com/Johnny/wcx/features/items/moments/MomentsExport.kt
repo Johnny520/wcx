@@ -51,6 +51,9 @@ object MomentsExport : ClickableFeature() {
 
     private const val TAG = "MomentsExport"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     private val RANGES = listOf("全部", "近一年", "近三年")
 
     override fun onClick(context: ComponentActivity) {

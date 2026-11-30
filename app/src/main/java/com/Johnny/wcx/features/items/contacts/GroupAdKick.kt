@@ -66,6 +66,9 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
     private const val TAG = "GroupAdKick"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     private const val KEY_GROUPS = "group_ad_kick_groups"
     private const val KEY_TYPES = "group_ad_kick_types"
     private const val KEY_BLOCK = "group_ad_kick_block"

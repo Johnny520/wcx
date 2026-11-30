@@ -42,6 +42,9 @@ object GroupStats : ClickableFeature() {
 
     private const val TAG = "GroupStats"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     private val RANGES = listOf(7, 30, 90)
     private const val SYSTEM_MSG_TYPE = 10000
     private const val MAX_MESSAGES = 50000

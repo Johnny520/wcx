@@ -42,6 +42,9 @@ object GroupMemberExport : ClickableFeature() {
 
     private const val TAG = "GroupMemberExport"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
@@ -117,7 +120,6 @@ object GroupMemberExport : ClickableFeature() {
         val file = File(dir, "wcx_group_${safeName}_${System.currentTimeMillis()}.csv")
 
         FileWriter(file, Charsets.UTF_8).use { writer ->
-            writer.write("\uFEFF")
             writer.write("微信ID,昵称,群昵称,微信号,备注\n")
             members.forEach { m ->
                 val groupNick = groupNicknames[m.wxId].orEmpty()

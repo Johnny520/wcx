@@ -48,6 +48,9 @@ import h.Hchat.preferences.HchatStorage
 object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInfoProvider {
 
     private const val TAG = "GroupChatManage"
+
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
     private const val PREF_KEY = "wcx_group_chat_manage"
 
     // KeywordKickMember 的存储键

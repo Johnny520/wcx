@@ -45,6 +45,9 @@ object ContactExport : ClickableFeature() {
 
     private const val TAG = "ContactExport"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var withFriends by remember { mutableStateOf(true) }

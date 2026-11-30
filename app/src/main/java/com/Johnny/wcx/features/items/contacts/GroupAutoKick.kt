@@ -59,6 +59,9 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
 
     private const val TAG = "GroupAutoKick"
 
+    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    override val defaultEnabled: Boolean = true
+
     private const val KEY_GROUPS = "group_autokick_groups"
     private const val KEY_KEYWORDS = "group_autokick_keywords"
     private const val KEY_NOTIFY = "group_autokick_notify"
