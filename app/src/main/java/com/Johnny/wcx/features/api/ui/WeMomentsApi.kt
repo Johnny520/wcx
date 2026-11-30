@@ -1019,7 +1019,11 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
                 WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 为空")
                 return false
             }
-            val obj = runCatching { SnsObject.parseFrom(raw) }.getOrNull() ?: run {
+            // parseFrom 是 protobuf 父类的静态方法，Kotlin 不能通过 SnsObject 子类名调用，只能反射。
+            val obj = runCatching {
+                SnsObject::class.java.getMethod("parseFrom", ByteArray::class.java)
+                    .invoke(null, raw) as? SnsObject
+            }.getOrNull() ?: run {
                 WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败")
                 return false
             }

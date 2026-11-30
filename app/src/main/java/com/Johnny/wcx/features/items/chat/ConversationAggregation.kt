@@ -1762,7 +1762,10 @@ object ConversationAggregation : ClickableFeature(),
         // 表现就是自检「Hook 未安装」+ 盒子空列表。这里逐个候选自筛后再挂，失败只跳过。
         var hookedCount = 0
         methodTextViewSetText.candidateMethods().forEach { m ->
-            if (m.isAbstract || m.isNative || m.declaringClass.isInterface) return@forEach
+            if (java.lang.reflect.Modifier.isAbstract(m.modifiers) ||
+                java.lang.reflect.Modifier.isNative(m.modifiers) ||
+                m.declaringClass.isInterface
+            ) return@forEach
             runCatching {
                 m.hookBeforeDirectly {
                     val a = args ?: return@hookBeforeDirectly

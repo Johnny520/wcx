@@ -137,13 +137,19 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         setLongField(item, listOf("createTime", "create_time", "CreateTime"), System.currentTimeMillis() / 1000L)
         setStringField(item, listOf("nickname", "nickName"), "")
 
+        // SnsCommentInfo 不在编译期 classpath（SnsObject 的泛型是 raw 类型），
+        // 所以 CommentUserList / count 全部按字段名反射读写，不写死类型。
         runCatching {
+            val cls = obj.javaClass
+            val listField = cls.getField("CommentUserList")
             @Suppress("UNCHECKED_CAST")
-            val list = (obj.CommentUserList as? MutableList<Any>) ?: mutableListOf<Any>()
+            val list: MutableList<Any> =
+                runCatching { listField.get(obj) as? MutableList<Any> }.getOrNull()
+                    ?: java.util.LinkedList()
             list.add(item)
-            obj.CommentUserList = list as MutableList<com.tencent.mm.protocal.protobuf.SnsCommentInfo>
-            obj.CommentUserListCount = list.size
-            obj.CommentCount = list.size
+            listField.set(obj, list)
+            runCatching { cls.getField("CommentUserListCount").set(obj, list.size) }
+            runCatching { cls.getField("CommentCount").set(obj, list.size) }
         }.onFailure { WeLogger.e(TAG, "写入 CommentUserList 失败", it) }
     }
 
