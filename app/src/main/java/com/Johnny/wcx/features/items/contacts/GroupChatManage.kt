@@ -55,6 +55,11 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
     private const val GK_GROUPS = "group_kick_groups"
     private const val GK_NOTIFY = "group_kick_notify"
 
+    // 其他群管理功能的按群开关
+    private const val KEY_AUTOKICK = "group_autokick_groups"
+    private const val KEY_ADKICK = "group_ad_kick_groups"
+    private const val KEY_CHECKIN = "group_checkin_groups"
+
     override fun onEnable() {
         WeContactPrefsScreenApi.addProvider(this)
     }
@@ -149,6 +154,9 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             var kickOn by remember { mutableStateOf(isKickOn(activity, groupId)) }
             var kickWords by remember { mutableStateOf(kickKeywords(activity)) }
             var kickNotify by remember { mutableStateOf(kickNotifyOn(activity)) }
+            var autoKickOn by remember { mutableStateOf(isInSet(KEY_AUTOKICK, groupId)) }
+            var adKickOn by remember { mutableStateOf(isInSet(KEY_ADKICK, groupId)) }
+            var checkInOn by remember { mutableStateOf(isInSet(KEY_CHECKIN, groupId)) }
 
             AlertDialogContent(
                 title = { Text("群聊管理") },
@@ -194,6 +202,11 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             )
                             SwitchRow("踢出后提示", kickNotify) { kickNotify = it }
                         }
+
+                        SectionTitle("自动管理")
+                        SwitchRow("进群自动移出", autoKickOn) { autoKickOn = it }
+                        SwitchRow("群广告清理", adKickOn) { adKickOn = it }
+                        SwitchRow("群签到", checkInOn) { checkInOn = it }
                     }
                 },
                 confirmButton = {
@@ -203,6 +216,9 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             remindOn, joinText, leaveText, inviteDetail, delayText,
                             kickOn, kickWords, kickNotify
                         )
+                        toggleSet(KEY_AUTOKICK, groupId, autoKickOn)
+                        toggleSet(KEY_ADKICK, groupId, adKickOn)
+                        toggleSet(KEY_CHECKIN, groupId, checkInOn)
                         onDismiss()
                     }) { Text("保存") }
                 },
@@ -287,6 +303,17 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         }.getOrDefault(0)
 
     // ── 关键词踢人（按群） ────────────────────────────────────────────────────
+
+    private fun isInSet(key: String, groupId: String): Boolean =
+        runCatching { groupId in WePrefs.getStringSetOrDef(key, emptySet()) }.getOrDefault(false)
+
+    private fun toggleSet(key: String, groupId: String, on: Boolean) {
+        runCatching {
+            val set = WePrefs.getStringSetOrDef(key, emptySet()).toMutableSet()
+            if (on) set.add(groupId) else set.remove(groupId)
+            WePrefs.putStringSet(key, set)
+        }.onFailure { WeLogger.e(TAG, "toggle $key failed", it) }
+    }
 
     private fun isKickOn(context: Context, groupId: String): Boolean =
         runCatching { groupId in WePrefs.getStringSetOrDef(GK_GROUPS, emptySet()) }.getOrDefault(false)
