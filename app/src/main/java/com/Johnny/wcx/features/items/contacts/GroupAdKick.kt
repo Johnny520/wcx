@@ -227,8 +227,18 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 }
                 val blocked = mode == MODE_WARN_THEN_BLOCK || mode == MODE_BLOCK
                 val outcome = if (blocked) {
-                    val ok = GroupMemberBlock.blockMember(talker, sender, hide = true)
-                    if (ok) "已在本机屏蔽（只有自己看不到他的消息）" else "本机屏蔽失败"
+                    // 本地屏蔽实际由「群内屏蔽指定成员」执行；那个功能没开的时候，
+                    // 这里写进去的规则永远不会生效，必须先把依赖打开，否则就是假屏蔽。
+                    if (!GroupMemberBlock.isEnabled) {
+                        runCatching { GroupMemberBlock.applyToggle(true) }
+                            .onFailure { WeLogger.e(TAG, "enable GroupMemberBlock failed", it) }
+                    }
+                    if (GroupMemberBlock.isEnabled) {
+                        val ok = GroupMemberBlock.blockMember(talker, sender, hide = true)
+                        if (ok) "已在本机屏蔽（只有自己看不到他的消息）" else "本机屏蔽写入失败"
+                    } else {
+                        "本机屏蔽未生效：请先开启「群内屏蔽指定成员」"
+                    }
                 } else {
                     GroupMemberOps.kickAndVerify(talker, sender).message
                 }
