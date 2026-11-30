@@ -498,7 +498,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         runCatching { WePrefs.getStringSetOrDef(KEY_CHECKIN, emptySet()) }.getOrDefault(emptySet())
 
     private fun htext(context: Context, key: String, def: String): String =
-        runCatching { prefs(context).getString(key, def) }.getOrDefault(def)
+        runCatching { prefs(context).getString(key, def) }.getOrNull() ?: def
 
     private fun hbool(context: Context, key: String, def: Boolean): Boolean =
         runCatching { prefs(context).getBoolean(key, def) }.getOrDefault(def)
