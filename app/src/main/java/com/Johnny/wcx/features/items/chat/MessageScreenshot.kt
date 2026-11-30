@@ -5,7 +5,7 @@ import android.graphics.Canvas
 import android.os.Environment
 import android.view.View
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlined.PhotoCamera
+import com.composables.icons.materialsymbols.outlined.Info
 import com.Johnny.wcx.features.api.core.models.MessageInfo
 import com.Johnny.wcx.features.api.ui.WeChatMessageContextMenuApi
 import com.Johnny.wcx.features.core.Feature
@@ -43,7 +43,7 @@ object MessageScreenshot : SwitchFeature(), WeChatMessageContextMenuApi.IMenuIte
         return listOf(
             WeChatMessageContextMenuApi.MenuItem(
                 777301, "截图这条",
-                ChatInfoIcon, MaterialSymbols.Outlined.PhotoCamera, { _ -> true },
+                ChatInfoIcon, MaterialSymbols.Outlined.Info, { _ -> true },
                 multiSelect = WeChatMessageContextMenuApi.MultiSelectSupport.Unsupported
             ) { view, _, msgInfo ->
                 capture(view, msgInfo)
