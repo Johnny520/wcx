@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
+import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.api.ui.WeContactPrefsScreenApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
+import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -32,36 +35,48 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorSettings
 import h.Hchat.preferences.HchatStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * 群聊管理：注入到「群设置」页的入口；功能列表里点开是全部群的总览。
+ * 群聊管理。
  *
- * 页面结构对齐微X：每个群一份配置，配置项全部落到已有实现上
- * - 提醒：进退群提醒、进群文案、退群文案、显示邀请人、延迟 → Hchat 进退群监控
- * - 管理：关键词踢人、关键词、踢出后提示 → KeywordKickMember
+ * - 功能列表 → 总配置页：批量应用到全部群，并维护全群共用的文案与参数；
+ * - 群设置页 → 单个群的开关配置。
+ *
+ * 实际行为分别由「进退群监控」「关键词踢人」（KeywordKickMember）、
+ * 「进群自动移出」（GroupAutoKick）、「群广告清理」（GroupAdKick）、
+ * 「群签到」（GroupCheckIn）执行，本类只做集中配置与批量下发。
  */
 @Feature(
     name = "群聊管理",
     categories = ["联系人与群组"],
-    description = "群设置页里的管理入口"
+    description = "群配置中心：进退群提醒、关键词踢人、进群自动移出、群广告清理、群签到，可一键应用到所有群"
 )
 object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInfoProvider {
 
     private const val TAG = "GroupChatManage"
 
-    /** 纯手动 / 空名单即不生效的功能，默认开启，避免用户以为没装。 */
+    /** 纯配置类功能，默认开启。 */
     override val defaultEnabled: Boolean = true
+
     private const val PREF_KEY = "wcx_group_chat_manage"
 
-    // KeywordKickMember 的存储键
+    // KeywordKickMember
     private const val GK_KEYWORDS = "group_kick_keywords"
     private const val GK_GROUPS = "group_kick_groups"
-    private const val GK_NOTIFY = "group_kick_notify"
 
-    // 其他群管理功能的按群开关
+    // 其余按群开关
     private const val KEY_AUTOKICK = "group_autokick_groups"
     private const val KEY_ADKICK = "group_ad_kick_groups"
     private const val KEY_CHECKIN = "group_checkin_groups"
+
+    // 各功能参数（全群共用）
+    private const val KEY_AUTOKICK_WORDS = "group_autokick_keywords"
+    private const val KEY_ADKICK_WARN_LIMIT = "group_ad_kick_warn_limit"
+    private const val KEY_ADKICK_WARN_TEXT = "group_ad_kick_warn_text"
+    private const val KEY_CHECKIN_WORDS = "group_checkin_words"
+    private const val KEY_CHECKIN_REPLY = "group_checkin_reply"
 
     override fun onEnable() {
         WeContactPrefsScreenApi.addProvider(this)
@@ -71,11 +86,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         WeContactPrefsScreenApi.removeProvider(this)
     }
 
-    override fun onClick(context: ComponentActivity) {
-        showOverviewDialog(context)
-    }
-
-    // ── 群设置页注入 ──────────────────────────────────────────────────────────
+    // ==================== 群设置页注入 ====================
 
     override fun getContactInfoItem(activity: Activity): List<WeContactPrefsScreenApi.PreferenceItem> {
         val groupId = resolveGroupId(activity) ?: return emptyList()
@@ -92,7 +103,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
     override fun onItemClick(activity: Activity, key: String): Boolean {
         if (key != PREF_KEY) return false
         val groupId = resolveGroupId(activity) ?: return false
-        showManageDialog(activity, groupId)
+        showGroupDialog(activity, groupId)
         return true
     }
 
@@ -109,60 +120,222 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
     private fun groupName(groupId: String): String =
         runCatching { WeDatabaseApi.getDisplayName(groupId) }.getOrDefault("").ifBlank { groupId }
 
-    // ── 总览：功能列表入口 ────────────────────────────────────────────────────
+    // ==================== 总配置页 ====================
 
-    private fun showOverviewDialog(activity: Activity) {
-        showComposeDialog(activity) {
-            // 群名要查库，只算一次；重组时直接用缓存，避免每帧查 DB 卡顿
-            var groups by remember {
-                mutableStateOf(listenSet(activity).map { it to groupName(it) })
+    override fun onClick(context: ComponentActivity) {
+        showComposeDialog(context) {
+            var allGroups by remember { mutableStateOf<List<String>>(emptyList()) }
+            var reminderGroups by remember { mutableStateOf(listenGroupsOf(context)) }
+            var kickGroups by remember { mutableStateOf(kickSet()) }
+            var autoKickGroups by remember { mutableStateOf(autoKickSet()) }
+            var adKickGroups by remember { mutableStateOf(adKickSet()) }
+            var checkInGroups by remember { mutableStateOf(checkInSet()) }
+
+            var joinText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_JOIN_TEXT, GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT)) }
+            var leaveText by remember { mutableStateOf(htext(context, GroupLeaveMonitorSettings.KEY_LEFT_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT)) }
+            var inviteDetail by remember { mutableStateOf(hbool(context, GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, false)) }
+            var delayText by remember { mutableStateOf(hint(context, GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, 0).toString()) }
+            var kickWords by remember { mutableStateOf(pref(GK_KEYWORDS, "")) }
+            var autoKickWords by remember { mutableStateOf(pref(KEY_AUTOKICK_WORDS, "")) }
+            var adWarnLimit by remember { mutableStateOf(prefInt(KEY_ADKICK_WARN_LIMIT, 3).toString()) }
+            var adWarnText by remember { mutableStateOf(pref(KEY_ADKICK_WARN_TEXT, "")) }
+            var checkInWords by remember { mutableStateOf(pref(KEY_CHECKIN_WORDS, "签到")) }
+            var checkInReply by remember { mutableStateOf(pref(KEY_CHECKIN_REPLY, "签到成功，本月第 %count% 次")) }
+
+            LaunchedEffect(Unit) {
+                allGroups = withContext(Dispatchers.IO) {
+                    runCatching { WeDatabaseApi.getGroups().map { it.wxId } }.getOrDefault(emptyList())
+                }
             }
 
             AlertDialogContent(
                 title = { Text("群聊管理") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(headlineContent = { Text("已开启进退群提醒的群") })
-                        if (groups.isEmpty()) {
-                            ListItem(headlineContent = { Text("暂无") })
-                        } else {
-                            groups.forEach { (g, name) ->
-                                ListItem(
-                                    modifier = Modifier.clickable {
-                                        val set = listenSet(activity)
-                                        set.remove(g)
-                                        writeListenGroups(activity, set)
-                                        groups = groups.filterNot { it.first == g }
-                                        showToast("已移出" + name)
-                                    },
-                                    headlineContent = { Text(name) },
-                                    supportingContent = { Text("点击移出") }
-                                )
-                            }
+                        Text(
+                            "共 ${allGroups.size} 个群 · 提醒 ${reminderGroups.size} · 踢人 ${kickGroups.size} · 自动移出 ${autoKickGroups.size} · 广告清理 ${adKickGroups.size} · 签到 ${checkInGroups.size}",
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        SectionTitle("批量应用到所有群")
+                        ActionRow("进退群提醒：全部开启") {
+                            reminderGroups = allGroups.toSet()
+                            writeListenGroups(context, allGroups.toSet())
+                            showToast(context, "已对 ${allGroups.size} 个群开启")
                         }
-                        ListItem(headlineContent = { Text("单个群的配置在「群设置 - 群聊管理」里") })
+                        ActionRow("关键词踢人：全部开启") {
+                            kickGroups = allGroups.toSet()
+                            WePrefs.putStringSet(GK_GROUPS, allGroups.toSet())
+                            showToast(context, "已对 ${allGroups.size} 个群开启")
+                        }
+                        ActionRow("进群自动移出：全部开启") {
+                            autoKickGroups = allGroups.toSet()
+                            WePrefs.putStringSet(KEY_AUTOKICK, allGroups.toSet())
+                            showToast(context, "已对 ${allGroups.size} 个群开启")
+                        }
+                        ActionRow("群广告清理：全部开启") {
+                            adKickGroups = allGroups.toSet()
+                            WePrefs.putStringSet(KEY_ADKICK, allGroups.toSet())
+                            showToast(context, "已对 ${allGroups.size} 个群开启")
+                        }
+                        ActionRow("群签到：全部开启") {
+                            checkInGroups = allGroups.toSet()
+                            WePrefs.putStringSet(KEY_CHECKIN, allGroups.toSet())
+                            showToast(context, "已对 ${allGroups.size} 个群开启")
+                        }
+                        ActionRow("全部关闭") {
+                            reminderGroups = emptySet()
+                            writeListenGroups(context, emptySet())
+                            kickGroups = emptySet()
+                            WePrefs.putStringSet(GK_GROUPS, emptySet())
+                            autoKickGroups = emptySet()
+                            WePrefs.putStringSet(KEY_AUTOKICK, emptySet())
+                            adKickGroups = emptySet()
+                            WePrefs.putStringSet(KEY_ADKICK, emptySet())
+                            checkInGroups = emptySet()
+                            WePrefs.putStringSet(KEY_CHECKIN, emptySet())
+                            showToast(context, "已清空所有群的自动管理")
+                        }
+
+                        SectionTitle("提醒文案（全群共用）")
+                        OutlinedTextField(
+                            value = joinText,
+                            onValueChange = { joinText = it },
+                            label = { Text("进群") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = leaveText,
+                            onValueChange = { leaveText = it },
+                            label = { Text("退群") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("%userName% 昵称 · %userWxid% 微信号 · %time% 时间")
+                        SwitchRow("显示邀请人", inviteDetail) { inviteDetail = it }
+                        OutlinedTextField(
+                            value = delayText,
+                            onValueChange = { v -> delayText = v.filter { it.isDigit() }.take(3) },
+                            label = { Text("延迟（秒）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        SectionTitle("关键词踢人（全群共用）")
+                        OutlinedTextField(
+                            value = kickWords,
+                            onValueChange = { kickWords = it },
+                            label = { Text("关键词（逗号分隔）") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        SectionTitle("进群自动移出（全群共用）")
+                        OutlinedTextField(
+                            value = autoKickWords,
+                            onValueChange = { autoKickWords = it },
+                            label = { Text("昵称关键词（逗号分隔，留空不执行）") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        SectionTitle("群广告清理（全群共用）")
+                        OutlinedTextField(
+                            value = adWarnLimit,
+                            onValueChange = { v -> adWarnLimit = v.filter { it.isDigit() }.take(2) },
+                            label = { Text("警告次数（0 为直接处理）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = adWarnText,
+                            onValueChange = { adWarnText = it },
+                            label = { Text("警告文案") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("%name% 昵称 · %kind% 类型 · %count% 次数 · %limit% 上限")
+
+                        SectionTitle("群签到（全群共用）")
+                        OutlinedTextField(
+                            value = checkInWords,
+                            onValueChange = { checkInWords = it },
+                            label = { Text("签到词（逗号分隔）") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = checkInReply,
+                            onValueChange = { checkInReply = it },
+                            label = { Text("回复文案") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        SectionTitle("单个群")
+                        ActionRow("选择一个群单独配置") {
+                            onDismiss()
+                            pickGroupThen(context) { gid -> showGroupDialog(context, gid) }
+                        }
+                        ListItem(
+                            headlineContent = { Text("也可以在「群设置 - 群聊管理」里配置") }
+                        )
                     }
                 },
-                confirmButton = { Button({ onDismiss() }) { Text("关闭") } }
+                confirmButton = {
+                    Button(onClick = {
+                        saveGlobal(
+                            context,
+                            joinText, leaveText, inviteDetail, delayText,
+                            kickWords, autoKickWords, adWarnLimit, adWarnText,
+                            checkInWords, checkInReply
+                        )
+                        onDismiss()
+                    }) { Text("保存") }
+                },
+                dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )
         }
     }
 
-    // ── 单群设置页 ────────────────────────────────────────────────────────────
+    /** 选一个群，选中后回调。 */
+    private fun pickGroupThen(context: Context, onPicked: (String) -> Unit) {
+        showComposeDialog(context) {
+            var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
 
-    private fun showManageDialog(activity: Activity, groupId: String) {
-        showComposeDialog(activity) {
-            var remindOn by remember { mutableStateOf(isRemindOn(activity, groupId)) }
-            var joinText by remember { mutableStateOf(joinTemplate(activity)) }
-            var leaveText by remember { mutableStateOf(leaveTemplate(activity)) }
-            var inviteDetail by remember { mutableStateOf(inviteDetailOn(activity)) }
-            var delayText by remember { mutableStateOf(delaySeconds(activity).toString()) }
-            var kickOn by remember { mutableStateOf(isKickOn(activity, groupId)) }
-            var kickWords by remember { mutableStateOf(kickKeywords(activity)) }
-            var kickNotify by remember { mutableStateOf(kickNotifyOn(activity)) }
-            var autoKickOn by remember { mutableStateOf(isInSet(KEY_AUTOKICK, groupId)) }
-            var adKickOn by remember { mutableStateOf(isInSet(KEY_ADKICK, groupId)) }
-            var checkInOn by remember { mutableStateOf(isInSet(KEY_CHECKIN, groupId)) }
+            LaunchedEffect(Unit) {
+                groups = withContext(Dispatchers.IO) {
+                    runCatching { WeDatabaseApi.getGroups() }.getOrDefault(emptyList())
+                }
+            }
+
+            ContactsSelector(
+                title = "选择要单独配置的群",
+                contacts = groups,
+                initialSelectedWxIds = emptySet(),
+                onDismiss = onDismiss,
+                onConfirm = { selected ->
+                    val gid = selected.firstOrNull()
+                    onDismiss()
+                    if (gid != null) onPicked(gid)
+                }
+            )
+        }
+    }
+
+    // ==================== 单群配置页 ====================
+
+    private fun showGroupDialog(ctx: Context, groupId: String) {
+        showComposeDialog(ctx) {
+            var remindOn by remember { mutableStateOf(groupId in listenGroupsOf(ctx)) }
+            var kickOn by remember { mutableStateOf(groupId in kickSet()) }
+            var autoKickOn by remember { mutableStateOf(groupId in autoKickSet()) }
+            var adKickOn by remember { mutableStateOf(groupId in adKickSet()) }
+            var checkInOn by remember { mutableStateOf(groupId in checkInSet()) }
+
+            var joinText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_JOIN_TEXT, GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT)) }
+            var leaveText by remember { mutableStateOf(htext(ctx, GroupLeaveMonitorSettings.KEY_LEFT_TEXT, GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT)) }
+            var inviteDetail by remember { mutableStateOf(hbool(ctx, GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, false)) }
+            var delayText by remember { mutableStateOf(hint(ctx, GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, 0).toString()) }
+            var kickWords by remember { mutableStateOf(pref(GK_KEYWORDS, "")) }
+            var autoKickWords by remember { mutableStateOf(pref(KEY_AUTOKICK_WORDS, "")) }
+            var adWarnLimit by remember { mutableStateOf(prefInt(KEY_ADKICK_WARN_LIMIT, 3).toString()) }
+            var checkInWords by remember { mutableStateOf(pref(KEY_CHECKIN_WORDS, "签到")) }
+
             val displayName = remember(groupId) { groupName(groupId) }
 
             AlertDialogContent(
@@ -179,21 +352,21 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             OutlinedTextField(
                                 value = joinText,
                                 onValueChange = { joinText = it },
-                                label = { Text("进群") },
+                                label = { Text("进群（全群共用）") },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
                                 value = leaveText,
                                 onValueChange = { leaveText = it },
-                                label = { Text("退群") },
+                                label = { Text("退群（全群共用）") },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Text("%userName% 昵称 · %userWxid% 微信号 · %time% 时间")
                             SwitchRow("显示邀请人", inviteDetail) { inviteDetail = it }
                             OutlinedTextField(
                                 value = delayText,
                                 onValueChange = { v -> delayText = v.filter { it.isDigit() }.take(3) },
                                 label = { Text("延迟（秒）") },
+                                singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -204,35 +377,57 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             OutlinedTextField(
                                 value = kickWords,
                                 onValueChange = { kickWords = it },
-                                label = { Text("关键词（逗号分隔）") },
+                                label = { Text("关键词（全群共用）") },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            SwitchRow("踢出后提示", kickNotify) { kickNotify = it }
                         }
-
-                        SectionTitle("自动管理")
                         SwitchRow("进群自动移出", autoKickOn) { autoKickOn = it }
+                        if (autoKickOn) {
+                            OutlinedTextField(
+                                value = autoKickWords,
+                                onValueChange = { autoKickWords = it },
+                                label = { Text("昵称关键词（全群共用）") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         SwitchRow("群广告清理", adKickOn) { adKickOn = it }
+                        if (adKickOn) {
+                            OutlinedTextField(
+                                value = adWarnLimit,
+                                onValueChange = { v -> adWarnLimit = v.filter { it.isDigit() }.take(2) },
+                                label = { Text("警告次数（全群共用）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         SwitchRow("群签到", checkInOn) { checkInOn = it }
+                        if (checkInOn) {
+                            OutlinedTextField(
+                                value = checkInWords,
+                                onValueChange = { checkInWords = it },
+                                label = { Text("签到词（全群共用）") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     Button(onClick = {
-                        saveAll(
-                            activity, groupId,
-                            remindOn, joinText, leaveText, inviteDetail, delayText,
-                            kickOn, kickWords, kickNotify
+                        saveGroup(
+                            ctx, groupId,
+                            remindOn, kickOn, autoKickOn, adKickOn, checkInOn,
+                            joinText, leaveText, inviteDetail, delayText,
+                            kickWords, autoKickWords, adWarnLimit, checkInWords
                         )
-                        toggleSet(KEY_AUTOKICK, groupId, autoKickOn)
-                        toggleSet(KEY_ADKICK, groupId, adKickOn)
-                        toggleSet(KEY_CHECKIN, groupId, checkInOn)
                         onDismiss()
                     }) { Text("保存") }
                 },
-                dismissButton = { TextButton({ onDismiss() }) { Text("取消") } }
+                dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )
         }
     }
+
+    // ==================== Compose 小组件 ====================
 
     @Composable
     private fun SectionTitle(text: String) {
@@ -254,65 +449,135 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
         )
     }
 
-    // ── 进退群监控配置（按群） ────────────────────────────────────────────────
+    @Composable
+    private fun ActionRow(title: String, onClick: () -> Unit) {
+        ListItem(
+            modifier = Modifier.clickable(onClick = onClick),
+            headlineContent = { Text(title) },
+            trailingContent = { Text("›") }
+        )
+    }
+
+    // ==================== 存储读取 ====================
 
     private fun prefs(context: Context) =
         HchatStorage.preferences(context, GroupLeaveMonitorSettings.PREFS_NAME)
 
-    private fun listenSet(context: Context): MutableSet<String> =
+    private fun listenGroupsOf(context: Context): Set<String> = runCatching {
         prefs(context).getString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, "")
             .orEmpty()
             .split(',')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .toMutableSet()
+            .toSet()
+    }.getOrDefault(emptySet())
 
     private fun writeListenGroups(context: Context, set: Set<String>) {
         runCatching {
-            prefs(context).edit()
-                .putString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, set.joinToString(","))
-                .apply()
+            val editor = prefs(context).edit()
+            editor.putString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, set.joinToString(","))
+            if (set.isNotEmpty()) {
+                editor.putBoolean(GroupLeaveMonitorSettings.KEY_REPLY_ENABLE, true)
+                editor.putBoolean(GroupLeaveMonitorSettings.KEY_JOIN_REPLY_ENABLE, true)
+                editor.putBoolean(GroupLeaveMonitorSettings.KEY_LEFT_REPLY_ENABLE, true)
+            }
+            editor.apply()
         }.onFailure { WeLogger.e(TAG, "写入监听群失败", it) }
     }
 
-    private fun isRemindOn(context: Context, groupId: String): Boolean =
+    private fun kickSet(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(GK_GROUPS, emptySet()) }.getOrDefault(emptySet())
+
+    private fun autoKickSet(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_AUTOKICK, emptySet()) }.getOrDefault(emptySet())
+
+    private fun adKickSet(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_ADKICK, emptySet()) }.getOrDefault(emptySet())
+
+    private fun checkInSet(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_CHECKIN, emptySet()) }.getOrDefault(emptySet())
+
+    private fun htext(context: Context, key: String, def: String): String =
+        runCatching { prefs(context).getString(key, def) }.getOrDefault(def)
+
+    private fun hbool(context: Context, key: String, def: Boolean): Boolean =
+        runCatching { prefs(context).getBoolean(key, def) }.getOrDefault(def)
+
+    private fun hint(context: Context, key: String, def: Int): Int =
+        runCatching { prefs(context).getInt(key, def) }.getOrDefault(def)
+
+    private fun pref(key: String, def: String): String =
+        runCatching { WePrefs.getStringOrDef(key, def) }.getOrDefault(def)
+
+    private fun prefInt(key: String, def: Int): Int =
+        runCatching { WePrefs.getIntOrDef(key, def) }.getOrDefault(def)
+
+    // ==================== 保存 ====================
+
+    private fun saveGlobal(
+        context: Context,
+        joinText: String, leaveText: String, inviteDetail: Boolean, delayText: String,
+        kickWords: String, autoKickWords: String,
+        adWarnLimit: String, adWarnText: String,
+        checkInWords: String, checkInReply: String
+    ) {
         runCatching {
-            groupId in listenSet(context) &&
-                prefs(context).getBoolean(GroupLeaveMonitorSettings.KEY_REPLY_ENABLE, false)
-        }.getOrDefault(false)
+            val editor = prefs(context).edit()
+            editor.putString(GroupLeaveMonitorSettings.KEY_JOIN_TEXT, joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT })
+            editor.putString(GroupLeaveMonitorSettings.KEY_LEFT_TEXT, leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT })
+            editor.putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, inviteDetail)
+            editor.putInt(GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, (delayText.toIntOrNull() ?: 0).coerceIn(0, 600))
+            editor.apply()
 
-    private fun joinTemplate(context: Context): String =
+            WePrefs.putString(GK_KEYWORDS, kickWords.trim())
+            WePrefs.putString(KEY_AUTOKICK_WORDS, autoKickWords.trim())
+            WePrefs.putInt(KEY_ADKICK_WARN_LIMIT, adWarnLimit.toIntOrNull()?.coerceIn(0, 99) ?: 3)
+            if (adWarnText.isNotBlank()) WePrefs.putString(KEY_ADKICK_WARN_TEXT, adWarnText.trim())
+            WePrefs.putString(KEY_CHECKIN_WORDS, checkInWords.trim().ifBlank { "签到" })
+            WePrefs.putString(KEY_CHECKIN_REPLY, checkInReply.trim().ifBlank { "签到成功，本月第 %count% 次" })
+
+            showToast(context, "已保存")
+        }.onFailure {
+            WeLogger.e(TAG, "保存全局配置失败", it)
+            showToast(context, "保存失败：" + it.message)
+        }
+    }
+
+    private fun saveGroup(
+        context: Context,
+        groupId: String,
+        remindOn: Boolean, kickOn: Boolean, autoKickOn: Boolean, adKickOn: Boolean, checkInOn: Boolean,
+        joinText: String, leaveText: String, inviteDetail: Boolean, delayText: String,
+        kickWords: String, autoKickWords: String, adWarnLimit: String, checkInWords: String
+    ) {
         runCatching {
-            prefs(context).getString(GroupLeaveMonitorSettings.KEY_JOIN_TEXT, null)
-                ?: GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT
-        }.getOrDefault(GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT)
+            val listen = listenGroupsOf(context).toMutableSet()
+            if (remindOn) listen.add(groupId) else listen.remove(groupId)
+            writeListenGroups(context, listen)
 
-    private fun leaveTemplate(context: Context): String =
-        runCatching {
-            prefs(context).getString(GroupLeaveMonitorSettings.KEY_LEFT_TEXT, null)
-                ?: GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT
-        }.getOrDefault(GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT)
+            toggleSet(GK_GROUPS, groupId, kickOn)
+            toggleSet(KEY_AUTOKICK, groupId, autoKickOn)
+            toggleSet(KEY_ADKICK, groupId, adKickOn)
+            toggleSet(KEY_CHECKIN, groupId, checkInOn)
 
-    private fun inviteDetailOn(context: Context): Boolean =
-        runCatching {
-            prefs(context).getBoolean(
-                GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE,
-                GroupLeaveMonitorSettings.DEFAULT_INVITE_DETAIL_ENABLE
-            )
-        }.getOrDefault(false)
+            val editor = prefs(context).edit()
+            editor.putString(GroupLeaveMonitorSettings.KEY_JOIN_TEXT, joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT })
+            editor.putString(GroupLeaveMonitorSettings.KEY_LEFT_TEXT, leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT })
+            editor.putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, inviteDetail)
+            editor.putInt(GroupLeaveMonitorSettings.KEY_DELAY_SECONDS, (delayText.toIntOrNull() ?: 0).coerceIn(0, 600))
+            editor.apply()
 
-    private fun delaySeconds(context: Context): Int =
-        runCatching {
-            prefs(context).getInt(
-                GroupLeaveMonitorSettings.KEY_DELAY_SECONDS,
-                GroupLeaveMonitorSettings.DEFAULT_DELAY_SECONDS
-            )
-        }.getOrDefault(0)
+            WePrefs.putString(GK_KEYWORDS, kickWords.trim())
+            WePrefs.putString(KEY_AUTOKICK_WORDS, autoKickWords.trim())
+            WePrefs.putInt(KEY_ADKICK_WARN_LIMIT, adWarnLimit.toIntOrNull()?.coerceIn(0, 99) ?: 3)
+            WePrefs.putString(KEY_CHECKIN_WORDS, checkInWords.trim().ifBlank { "签到" })
 
-    // ── 关键词踢人（按群） ────────────────────────────────────────────────────
-
-    private fun isInSet(key: String, groupId: String): Boolean =
-        runCatching { groupId in WePrefs.getStringSetOrDef(key, emptySet()) }.getOrDefault(false)
+            showToast(context, "已保存")
+        }.onFailure {
+            WeLogger.e(TAG, "保存群配置失败", it)
+            showToast(context, "保存失败：" + it.message)
+        }
+    }
 
     private fun toggleSet(key: String, groupId: String, on: Boolean) {
         runCatching {
@@ -320,69 +585,6 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             if (on) set.add(groupId) else set.remove(groupId)
             WePrefs.putStringSet(key, set)
         }.onFailure { WeLogger.e(TAG, "toggle $key failed", it) }
-    }
-
-    private fun isKickOn(context: Context, groupId: String): Boolean =
-        runCatching { groupId in WePrefs.getStringSetOrDef(GK_GROUPS, emptySet()) }.getOrDefault(false)
-
-    private fun kickKeywords(context: Context): String =
-        runCatching { WePrefs.getStringOrDef(GK_KEYWORDS, "") }.getOrDefault("")
-
-    private fun kickNotifyOn(context: Context): Boolean =
-        runCatching { WePrefs.getBoolOrDef(GK_NOTIFY, true) }.getOrDefault(true)
-
-    // ── 保存 ──────────────────────────────────────────────────────────────────
-
-    private fun saveAll(
-        context: Context,
-        groupId: String,
-        remindOn: Boolean,
-        joinText: String,
-        leaveText: String,
-        inviteDetail: Boolean,
-        delayText: String,
-        kickOn: Boolean,
-        kickWords: String,
-        kickNotify: Boolean
-    ) {
-        runCatching {
-            val set = listenSet(context)
-            if (remindOn) set.add(groupId) else set.remove(groupId)
-
-            val editor = prefs(context).edit()
-            editor.putString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, set.joinToString(","))
-            if (remindOn) {
-                editor.putBoolean(GroupLeaveMonitorSettings.KEY_REPLY_ENABLE, true)
-                editor.putBoolean(GroupLeaveMonitorSettings.KEY_JOIN_REPLY_ENABLE, true)
-                editor.putBoolean(GroupLeaveMonitorSettings.KEY_LEFT_REPLY_ENABLE, true)
-            }
-            editor.putString(
-                GroupLeaveMonitorSettings.KEY_JOIN_TEXT,
-                joinText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_JOIN_TEXT }
-            )
-            editor.putString(
-                GroupLeaveMonitorSettings.KEY_LEFT_TEXT,
-                leaveText.ifBlank { GroupLeaveMonitorSettings.DEFAULT_LEFT_TEXT }
-            )
-            editor.putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, inviteDetail)
-            editor.putInt(
-                GroupLeaveMonitorSettings.KEY_DELAY_SECONDS,
-                (delayText.toIntOrNull() ?: 0).coerceIn(0, 600)
-            )
-            editor.apply()
-
-            val kickGroups = WePrefs.getStringSetOrDef(GK_GROUPS, emptySet()).toMutableSet()
-            if (kickOn) kickGroups.add(groupId) else kickGroups.remove(groupId)
-            WePrefs.putStringSet(GK_GROUPS, kickGroups)
-            WePrefs.putString(GK_KEYWORDS, kickWords.trim())
-            WePrefs.putBool(GK_NOTIFY, kickNotify)
-
-            showToast("已保存")
-            WeLogger.i(TAG, "saved group=$groupId remind=$remindOn kick=$kickOn")
-        }.onFailure {
-            WeLogger.e(TAG, "保存群聊管理配置失败", it)
-            showToast("保存失败：" + it.message)
-        }
     }
 
     private val GROUP_ID_KEYS = listOf(
