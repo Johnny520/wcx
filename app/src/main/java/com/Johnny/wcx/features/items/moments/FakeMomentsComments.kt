@@ -28,10 +28,8 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 
 /**
- * 伪评论：给某条朋友圈加一条「只有自己能看到」的评论。
- *
- * 实现不碰服务端 —— 直接改本地 attrBuf 里的 SnsObject（CommentUserList），
- * 再走 SnsInfoStorage.update 落库，然后通知朋友圈列表刷新。
+ * 伪评论：给朋友圈加一条本地评论（仅本机可见）。
+ * 改本地 attrBuf 里的 SnsObject（CommentUserList）后落库，再刷新列表。
  */
 @Feature(
     name = "伪评论",
@@ -65,7 +63,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             val snsId = runCatching {
                 snsInfo.reflekt().getField("field_snsId", true) as? Long
             }.getOrNull() ?: run {
-                showToast("拿不到这条朋友圈的 id")
+                showToast("读取失败")
                 return@MenuItem
             }
 
@@ -73,14 +71,13 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                 var contentInput by remember { mutableStateOf("") }
 
                 AlertDialogContent(
-                    title = { Text("伪评论（仅自己可见）") },
+                    title = { Text("伪评论") },
                     text = {
                         DefaultColumn {
-                            Text("用你自己的账号，在这条朋友圈下面加一条评论")
                             OutlinedTextField(
                                 value = contentInput,
                                 onValueChange = { contentInput = it },
-                                label = { Text("评论内容") },
+                                label = { Text("内容") },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -94,7 +91,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                             }
                             val me = currentWxId()
                             if (me.isEmpty()) {
-                                showToast("取不到当前登录账号")
+                                showToast("读取账号失败")
                                 return@Button
                             }
                             val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
@@ -105,7 +102,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                                 showToast("已添加伪评论")
                                 onDismiss()
                             } else {
-                                showToast("添加失败，详见 WCX 日志")
+                                showToast("添加失败")
                             }
                         }) { Text("确定") }
                     },
