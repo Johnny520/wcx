@@ -15,9 +15,9 @@ import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
 import com.Johnny.wcx.features.api.core.WeGroupApi
-import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
+import com.Johnny.wcx.features.items.chat.GroupMemberBlock
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
@@ -37,20 +37,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 群广告清理：群内出现指定类型的消息时撤回，可选移出发送者。
+ * 群广告清理：群内出现指定类型的消息时，本地屏蔽发送者，可选移出发送者。
  *
  * 对应微X 的防炸群 / 群管软件的「按消息类型踢人」。
  *
+ * ## 为什么不是「撤回」
+ * 微信的撤回接口只能撤自己发出的、2 分钟内的消息，**无法撤回他人消息**，
+ * 群主/管理员也没有这个能力。所以这里只能做「本地屏蔽」（消息落库前拦掉，
+ * 只对自己生效），以及在不违反微信规则的前提下「移出发送者」。
+ *
  * ## 安全护栏
  * 1. 默认关闭，只对已选群生效；
- * 2. 默认只撤回不踢人，踢人需要单独打开；
- * 3. 每个群每分钟最多处理 5 条，避免误伤时把整群清空；
+ * 2. 默认只本地屏蔽，踢人需要单独打开；
+ * 3. 每个群每分钟最多处理 5 条，避免误伤；
  * 4. 自己发的消息不处理。
  */
 @Feature(
     name = "群广告清理",
     categories = ["联系人与群组"],
-    description = "群内出现链接/小程序/名片/文件/图片时自动撤回，可同时移出发送者"
+    description = "群内出现链接/小程序/名片/文件/图片时本地屏蔽发送者，可同时移出发送者"
 )
 object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
@@ -58,7 +63,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
     private const val KEY_GROUPS = "group_ad_kick_groups"
     private const val KEY_TYPES = "group_ad_kick_types"
-    private const val KEY_REVOKE = "group_ad_kick_revoke"
+    private const val KEY_BLOCK = "group_ad_kick_block"
     private const val KEY_KICK = "group_ad_kick_kick"
     private const val KEY_NOTIFY = "group_ad_kick_notify"
     private const val KEY_EXCLUDE = "group_manage_exclude_members"
@@ -132,13 +137,12 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         val createTime = runCatching { values.getAsLong("createTime") }.getOrNull()
         if (createTime != null && System.currentTimeMillis() / 1000 - createTime > 60) return
 
-        val msgSvrId = runCatching { values.getAsLong("msgSvrId") }.getOrNull() ?: 0L
         if (!tryConsumeQuota(talker)) return
 
         currentScope.launch {
             runCatching {
-                if (revokeEnabled() && msgSvrId > 0) {
-                    withContext(Dispatchers.IO) { WeMessageApi.revokeMsgByMsgSvrId(msgSvrId) }
+                if (blockEnabled()) {
+                    GroupMemberBlock.blockMember(talker, sender, hide = true)
                 }
                 if (kickEnabled()) {
                     withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, sender) }
@@ -165,8 +169,8 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private fun enabledTypes(): Set<String> =
         runCatching { WePrefs.getStringSetOrDef(KEY_TYPES, DEFAULT_TYPES) }.getOrDefault(DEFAULT_TYPES)
 
-    private fun revokeEnabled(): Boolean =
-        runCatching { WePrefs.getBoolOrDef(KEY_REVOKE, true) }.getOrDefault(true)
+    private fun blockEnabled(): Boolean =
+        runCatching { WePrefs.getBoolOrDef(KEY_BLOCK, true) }.getOrDefault(true)
 
     private fun kickEnabled(): Boolean =
         runCatching { WePrefs.getBoolOrDef(KEY_KICK, false) }.getOrDefault(false)
@@ -193,7 +197,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var typesState by remember { mutableStateOf(enabledTypes()) }
-            var revokeState by remember { mutableStateOf(revokeEnabled()) }
+            var blockState by remember { mutableStateOf(blockEnabled()) }
             var kickState by remember { mutableStateOf(kickEnabled()) }
             var notifyState by remember { mutableStateOf(notifyEnabled()) }
             var groupsState by remember { mutableStateOf(enabledGroups()) }
@@ -242,9 +246,10 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             )
                         }
                         ListItem(
-                            modifier = Modifier.clickable { revokeState = !revokeState },
-                            headlineContent = { Text("撤回消息") },
-                            trailingContent = { Switch(checked = revokeState, onCheckedChange = null) }
+                            modifier = Modifier.clickable { blockState = !blockState },
+                            headlineContent = { Text("本地屏蔽发送者") },
+                            supportingContent = { Text("本机生效，对方无感") },
+                            trailingContent = { Switch(checked = blockState, onCheckedChange = null) }
                         )
                         ListItem(
                             modifier = Modifier.clickable { kickState = !kickState },
@@ -263,7 +268,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                         runCatching {
                             WePrefs.putStringSet(KEY_GROUPS, groupsState)
                             WePrefs.putStringSet(KEY_TYPES, typesState)
-                            WePrefs.putBool(KEY_REVOKE, revokeState)
+                            WePrefs.putBool(KEY_BLOCK, blockState)
                             WePrefs.putBool(KEY_KICK, kickState)
                             WePrefs.putBool(KEY_NOTIFY, notifyState)
                             showToast(
