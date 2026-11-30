@@ -1751,20 +1751,39 @@ object ConversationAggregation : ClickableFeature(),
     /** Global fallback: tint injected mention/chat-count text wherever a TextView renders it. */
     private fun hookTextViewSetText() {
         if (methodTextViewSetText.isPlaceholder) return
-        methodTextViewSetText.hookBefore {
-            val a = args ?: return@hookBefore
-            val text = a.getOrNull(0) as? CharSequence ?: return@hookBefore
-            val s0 = text.toString()
-            if (folderTitleNames().contains(s0)) {
-                if (folderTitleEnabled) {
-                a[0] = android.text.SpannableString(s0).apply { setSpan(android.text.style.ForegroundColorSpan(MENTION_TITLE_BLUE), 0, s0.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        // 8.0.80 的候选里会混进接口声明的抽象方法（实测首个候选是 al1.h.setText(CharSequence)）。
+        // XposedBridge.hookMethod 对抽象方法直接抛 IllegalArgumentException，异常冒到
+        // BaseFeature.enable() 会导致 unhookAll()，把「对话归拢」剩下几十个 hook 一起摘掉，
+        // 表现就是自检「Hook 未安装」+ 盒子空列表。这里逐个候选自筛后再挂，失败只跳过。
+        var hookedCount = 0
+        methodTextViewSetText.candidateMethods().forEach { m ->
+            if (m.isAbstract || m.isNative || m.declaringClass.isInterface) return@forEach
+            runCatching {
+                m.hookBeforeDirectly {
+                    val a = args ?: return@hookBeforeDirectly
+                    val text = a.getOrNull(0) as? CharSequence ?: return@hookBeforeDirectly
+                    val s0 = text.toString()
+                    if (folderTitleNames().contains(s0)) {
+                        if (folderTitleEnabled) {
+                            a[0] = android.text.SpannableString(s0).apply {
+                                setSpan(
+                                    android.text.style.ForegroundColorSpan(MENTION_TITLE_BLUE),
+                                    0, s0.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                                )
+                            }
+                        }
+                        return@hookBeforeDirectly
+                    }
+                    val tinted = tintMention(s0, (thisObject as? View)?.context)
+                    if (tinted != null) a[0] = tinted
                 }
-                return@hookBefore
+                hookedCount++
+            }.onFailure {
+                WeLogger.w(TAG, "hook setText 候选失败 ${m.declaringClass.name}: ${it.message}")
             }
-            val tinted = tintMention(s0, (thisObject as? View)?.context)
-            if (tinted != null) {
-                a[0] = tinted
-            }
+        }
+        if (hookedCount == 0) {
+            WeLogger.w(TAG, "setText 候选全部不可 hook，仅依赖 TextView.setText 兜底")
         }
 
         // 兜底：hook 基类 TextView.setText，覆盖不 override 的 TextView 子类
