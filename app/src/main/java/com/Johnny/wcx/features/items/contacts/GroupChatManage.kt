@@ -389,6 +389,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                                 label = { Text("昵称关键词（全群共用）") },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Text("指定成员名单在「进群自动移出」功能页里选择（全群共用）")
                         }
                         SwitchRow("群广告清理", adKickOn) { adKickOn = it }
                         if (adKickOn) {
@@ -399,6 +400,15 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            ActionRow("本群清理规则（识别类型 / 处理方式 / 次数）") {
+                                val act = ctx as? ComponentActivity
+                                if (act != null) {
+                                    onDismiss()
+                                    GroupAdKick.openGroupConfig(act, groupId)
+                                } else {
+                                    showToast(ctx, "当前页面无法打开配置")
+                                }
+                            }
                         }
                         SwitchRow("群签到", checkInOn) { checkInOn = it }
                         if (checkInOn) {
