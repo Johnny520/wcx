@@ -1073,6 +1073,7 @@ object MiuixSettingsPage {
         val settingsBackHandlers = SettingsBackHandlerRegistry()
         lateinit var page: FrameLayout
         val activityBackHooks = ArrayList<XC_MethodHook.Unhook>()
+        var backCallback: androidx.activity.OnBackPressedCallback? = null
         var consumingBack = false
         var closed = false
         fun unhookActivityBack() {
@@ -1083,6 +1084,12 @@ object MiuixSettingsPage {
                 }
             }
             activityBackHooks.clear()
+            runCatching {
+                backCallback?.remove()
+            }.onFailure {
+                h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 移除返回回调失败: ${it.message}", it)
+            }
+            backCallback = null
         }
         fun closePage() {
             if (closed) return
@@ -1122,6 +1129,31 @@ object MiuixSettingsPage {
         if (floatingAgent) hostTag.collapseAgent = { closePage() }
         fun installActivityBackHooks() {
             if (activityBackHooks.isNotEmpty()) return
+            // 手势返回 / 预测性返回走 OnBackPressedDispatcher，不经过 KeyEvent，必须单独注册
+            runCatching {
+                val componentActivity = activity as? androidx.activity.ComponentActivity
+                if (componentActivity != null) {
+                    val callback = object : androidx.activity.OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() {
+                            if (!::page.isInitialized || page.parent == null) {
+                                isEnabled = false
+                                return
+                            }
+                            handleBack()
+                        }
+                    }
+                    componentActivity.onBackPressedDispatcher.addCallback(componentActivity, callback)
+                    backCallback = callback
+                    WeLogger.i(TAG_WCX, "BackPressedCallback registered on ${activity.javaClass.simpleName}")
+                } else {
+                    WeLogger.w(
+                        TAG_WCX,
+                        "activity 不是 ComponentActivity，手势返回无法拦截: ${activity.javaClass.name}"
+                    )
+                }
+            }.onFailure {
+                WeLogger.e(TAG_WCX, "注册返回回调失败", it)
+            }
             val keyHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val event = param.args.firstOrNull { it is KeyEvent } as? KeyEvent ?: return
@@ -1139,7 +1171,11 @@ object MiuixSettingsPage {
                     param.result = null
                 }
             }
-            listOf(Activity::class.java, activity.javaClass).forEach { clazz ->
+            listOf(
+                Activity::class.java,
+                androidx.fragment.app.FragmentActivity::class.java,
+                activity.javaClass
+            ).distinct().forEach { clazz ->
                 try {
                     activityBackHooks.addAll(XposedBridge.hookAllMethods(clazz, "dispatchKeyEvent", keyHook))
                 } catch (_: Throwable) {
