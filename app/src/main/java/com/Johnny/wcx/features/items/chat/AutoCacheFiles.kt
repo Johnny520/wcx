@@ -25,6 +25,7 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.NetUtils
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,7 @@ object AutoCacheFiles : ClickableFeature(),
     private var useWhitelist by WePrefs.prefOption("autocache_files_use_whitelist", false)
     private var whitelist by WePrefs.prefOption("autocache_files_whitelist", emptySet())
     private var blacklist by WePrefs.prefOption("autocache_files_blacklist", emptySet())
+    private var wifiOnly by WePrefs.prefOption("autocache_wifi_only", false)
 
     override fun onEnable() {
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -83,6 +85,8 @@ object AutoCacheFiles : ClickableFeature(),
         if (values.getAsInteger("isSend") == 1) return
 
         val talker = values.getAsString("talker") ?: return
+
+        if (wifiOnly && !NetUtils.isWifi()) return
 
         if (useWhitelist) {
             if (talker !in whitelist) return
@@ -146,11 +150,17 @@ object AutoCacheFiles : ClickableFeature(),
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var useWhitelistState by remember { mutableStateOf(useWhitelist) }
+            var wifiOnlyState by remember { mutableStateOf(wifiOnly) }
 
             AlertDialogContent(
                 title = { Text("自动缓存文件") },
                 text = {
                     DefaultColumn {
+                        ListItem(
+                            modifier = Modifier.clickable { wifiOnlyState = !wifiOnlyState },
+                            trailingContent = { Switch(checked = wifiOnlyState, onCheckedChange = null) },
+                            headlineContent = { Text("仅在 WiFi 下缓存") },
+                        )
                         ListItem(
                             modifier = Modifier.clickable { useWhitelistState = !useWhitelistState },
                             trailingContent = { Switch(checked = useWhitelistState, onCheckedChange = null) },
@@ -187,6 +197,7 @@ object AutoCacheFiles : ClickableFeature(),
                 confirmButton = {
                     Button(onClick = {
                         useWhitelist = useWhitelistState
+                        wifiOnly = wifiOnlyState
                         onDismiss()
                     }) { Text("确定") }
                 },
