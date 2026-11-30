@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,12 +41,15 @@ import com.Johnny.wcx.features.api.core.WeApi
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
+import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.api.core.models.MessageInfo
+import com.Johnny.wcx.features.api.core.models.SelfProfileField
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
@@ -58,10 +62,14 @@ import com.composables.icons.materialsymbols.outlined.Delete
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @SuppressLint("SetTextI18n")
 @Feature(
@@ -90,6 +98,9 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
     private var timeframeEnable by prefOption("kw_reply_timeframe_enable", false)
     private var timeframeStart by prefOption("kw_reply_timeframe_start", 8)
     private var timeframeEnd by prefOption("kw_reply_timeframe_end", 22)
+    private var excludeWxIds by prefOption("kw_reply_exclude", emptySet<String>())
+    private var dailyMax by prefOption("kw_reply_daily_max", 0)
+    private var onlyAtMe by prefOption("kw_reply_only_at", false)
 
     @Serializable
     data class KeywordRule(
@@ -134,6 +145,7 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
 
         if (ignoreSelf && msgInfo.isSelfSender) return
         if (!inTimeframe()) return
+        if (msgInfo.talker in excludeWxIds) return
         if (msgInfo.type?.isText != true) return
 
         val talker = msgInfo.talker
@@ -142,6 +154,10 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
 
         if (isGroup) {
             if (!groupEnabled) return
+            if (onlyAtMe) {
+                val nick = selfNickname()
+                if (nick.isBlank() || !content.contains("@" + nick)) return
+            }
             val rules = getGroupRules()
             if (rules.isEmpty()) return
             processRules(talker, content, rules)
@@ -150,6 +166,25 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
             val rules = getPrivateRules()
             if (rules.isEmpty()) return
             processRules(talker, content, rules)
+        }
+    }
+
+    private fun selfNickname(): String =
+        runCatching { WeDatabaseApi.getSelfProfileField(SelfProfileField.NAME) as? String }
+            .getOrNull().orEmpty()
+
+    private val dailyCount = HashMap<String, Pair<String, Int>>()
+
+    private fun tryDailyQuota(talker: String): Boolean {
+        val max = dailyMax
+        if (max <= 0) return true
+        val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+        synchronized(dailyCount) {
+            val current = dailyCount[talker]
+            val count = if (current?.first == today) current.second else 0
+            if (count >= max) return false
+            dailyCount[talker] = today to (count + 1)
+            return true
         }
     }
 
@@ -173,6 +208,10 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
             }
 
             if (matched && rule.replyText.isNotBlank()) {
+                if (!tryDailyQuota(talker)) {
+                    WeLogger.d(TAG, "daily quota reached for $talker")
+                    return
+                }
                 // 冷却检查
                 val now = System.currentTimeMillis()
                 val lastReply = cooldownMap[talker]
@@ -211,6 +250,20 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
             var localTimeframe by remember { mutableStateOf(timeframeEnable) }
             var localStart by remember { mutableStateOf(timeframeStart) }
             var localEnd by remember { mutableStateOf(timeframeEnd) }
+            var localDailyMax by remember { mutableStateOf(dailyMax.toString()) }
+            var localOnlyAt by remember { mutableStateOf(onlyAtMe) }
+            var localExclude by remember { mutableStateOf(excludeWxIds) }
+            var contactList by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
+
+            LaunchedEffect(Unit) {
+                contactList = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val friends: List<IWeContact> = WeDatabaseApi.getContacts()
+                        val groups: List<IWeContact> = WeDatabaseApi.getGroups()
+                        friends + groups
+                    }.getOrDefault(emptyList())
+                }
+            }
 
             val privateRules = remember { mutableStateListOf<KeywordRule>().also { it.addAll(getPrivateRules()) } }
             val groupRules = remember { mutableStateListOf<KeywordRule>().also { it.addAll(getGroupRules()) } }
@@ -237,6 +290,43 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                             label = { Text("回复延迟（秒）") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = localDailyMax.toString(),
+                            onValueChange = { v -> localDailyMax = v.filter { it.isDigit() }.take(3) },
+                            label = { Text("每日上限（0 为不限）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        ListItem(
+                            modifier = Modifier.clickable { localOnlyAt = !localOnlyAt },
+                            trailingContent = {
+                                Switch(checked = localOnlyAt, onCheckedChange = null)
+                            },
+                            headlineContent = { Text("群聊仅在 @我 时回复") }
+                        )
+
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                showComposeDialog(context) {
+                                    ContactsSelector(
+                                        title = "排除会话（不自动回复）",
+                                        contacts = contactList,
+                                        initialSelectedWxIds = localExclude,
+                                        onDismiss = onDismiss,
+                                        onConfirm = { selected ->
+                                            localExclude = selected
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            },
+                            headlineContent = { Text("排除会话") },
+                            supportingContent = {
+                                Text(if (localExclude.isEmpty()) "无" else "${localExclude.size} 个")
+                            }
                         )
 
                         ListItem(
@@ -332,6 +422,9 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                         timeframeEnable = localTimeframe
                         timeframeStart = localStart
                         timeframeEnd = localEnd
+                        dailyMax = localDailyMax.toIntOrNull()?.coerceIn(0, 999) ?: 0
+                        onlyAtMe = localOnlyAt
+                        excludeWxIds = localExclude
                         privateRulesJson = json.encodeToString(privateRules.toList())
                         groupRulesJson = json.encodeToString(groupRules.toList())
                         showToast("设置已保存")
