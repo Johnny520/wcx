@@ -46,6 +46,7 @@ import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
 import java.io.InputStream
 import java.io.OutputStream
+import com.tencent.mm.protocal.protobuf.SnsObject
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -963,6 +964,90 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             WeLogger.w(TAG, "querySnsDb failed: ${it.message}")
             snsDbResolved = null
             emptyList()
+        }
+    }
+
+    // ── 伪评论 / 伪点赞：改写 attrBuf 并落库 ──
+
+    /** 在 SnsInfo 上找 attrBuf（字段名含 attr 优先，否则取内容最大的 byte[] 字段）。 */
+    private fun attrBufFieldOf(target: Any): Field? = runCatching {
+        val fields = generateSequence<Class<*>>(target.javaClass) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredFields.asSequence() }
+            .filter { it.type == ByteArray::class.java }
+            .onEach { it.isAccessible = true }
+            .toList()
+        fields.firstOrNull { it.name.contains("attr", ignoreCase = true) }
+            ?: fields.maxByOrNull {
+                runCatching { (it.get(target) as? ByteArray)?.size ?: 0 }.getOrDefault(0)
+            }
+    }.getOrNull()
+
+    /** SnsInfoStorage.update(long, SnsInfo) —— 方法名混淆，按参数签名找并缓存。 */
+    @Volatile
+    private var snsInfoUpdateMethod: Method? = null
+
+    private fun snsInfoUpdateMethod(storage: Any): Method? {
+        snsInfoUpdateMethod?.let { return it }
+        val snsInfoCls = runCatching { SNS_INFO_CLASS.toClass() }.getOrNull() ?: return null
+        val m = storage.javaClass.declaredMethods.firstOrNull { dm ->
+            dm.parameterCount == 2 &&
+                dm.parameterTypes[0] == Long::class.javaPrimitiveType &&
+                snsInfoCls.isAssignableFrom(dm.parameterTypes[1])
+        }?.apply { isAccessible = true } ?: return null
+        snsInfoUpdateMethod = m
+        return m
+    }
+
+    /**
+     * 读取某条朋友圈的 attrBuf，交给 [transform] 修改后写回库。
+     *
+     * 朋友圈正文 / 点赞 / 评论全部在 attrBuf（SnsObject 序列化）里；只改 SnsInfo 对象不落盘，
+     * 必须走 SnsInfoStorage.update(long, SnsInfo)。返回是否成功。
+     */
+    fun rewriteSnsInfoAttrBuf(snsId: Long, transform: (SnsObject) -> Unit): Boolean {
+        return runCatching {
+            val snsInfo = getSnsInfoBySnsId(snsId) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: snsInfo 没找到 snsId=$snsId")
+                return false
+            }
+            val field = attrBufFieldOf(snsInfo) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 字段没找到")
+                return false
+            }
+            val raw = field.get(snsInfo) as? ByteArray ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 为空")
+                return false
+            }
+            val obj = runCatching { SnsObject.parseFrom(raw) }.getOrNull() ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败")
+                return false
+            }
+            transform(obj)
+            field.set(snsInfo, obj.toByteArray())
+
+            val storage = runCatching {
+                val m = methodGetSnsInfoStorage.method
+                m.isAccessible = true
+                m.invoke(null)
+            }.getOrNull() ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: storage 不可用")
+                return false
+            }
+            val update = snsInfoUpdateMethod(storage) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: update(long, SnsInfo) 没找到")
+                return false
+            }
+            val result = update.invoke(storage, snsId, snsInfo)
+            if (result is Boolean && !result) {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: update 返回 false")
+                return false
+            }
+            WeLogger.i(TAG, "rewriteSnsInfoAttrBuf: snsId=$snsId 已落库")
+            true
+        }.getOrElse {
+            WeLogger.e(TAG, "rewriteSnsInfoAttrBuf failed: ${it.message}", it)
+            false
         }
     }
 
