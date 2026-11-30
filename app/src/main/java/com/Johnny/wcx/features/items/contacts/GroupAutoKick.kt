@@ -62,6 +62,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
     private const val KEY_GROUPS = "group_autokick_groups"
     private const val KEY_KEYWORDS = "group_autokick_keywords"
     private const val KEY_NOTIFY = "group_autokick_notify"
+    private const val KEY_EXCLUDE = "group_manage_exclude_members"
 
     private const val MAX_PER_MINUTE = 3
 
@@ -120,6 +121,10 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                     return@launch
                 }
                 val member = matched.first()
+                if (member.wxId in excludedMembers()) {
+                    WeLogger.d(TAG, "skip: ${member.wxId} is excluded")
+                    return@launch
+                }
                 withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, member.wxId) }
                 WeLogger.i(TAG, "kick sent: ${member.wxId} from $talker")
                 if (notifyEnabled()) {
@@ -140,6 +145,9 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
             .map { it.trim() }
             .filter { it.isNotEmpty() && it.length <= 32 }
             .distinct()
+
+    private fun excludedMembers(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_EXCLUDE, emptySet()) }.getOrDefault(emptySet())
 
     private fun notifyEnabled(): Boolean =
         runCatching { WePrefs.getBoolOrDef(KEY_NOTIFY, true) }.getOrDefault(true)
@@ -163,12 +171,17 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
             var notifyState by remember { mutableStateOf(notifyEnabled()) }
             var whitelistState by remember { mutableStateOf(enabledGroups()) }
             var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
+            var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
+            var excludeState by remember { mutableStateOf(excludedMembers()) }
 
             LaunchedEffect(Unit) {
                 groups = withContext(Dispatchers.IO) {
                     runCatching { WeDatabaseApi.getGroups() }
                         .onFailure { WeLogger.e(TAG, "load groups failed", it) }
                         .getOrDefault(emptyList())
+                }
+                contacts = withContext(Dispatchers.IO) {
+                    runCatching { WeDatabaseApi.getContacts() }.getOrDefault(emptyList())
                 }
             }
 
@@ -202,6 +215,26 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             supportingContent = { Text(if (whitelistState.isEmpty()) "未选择" else "${whitelistState.size} 个群") }
                         )
                         ListItem(
+                            modifier = Modifier.clickable {
+                                showComposeDialog(context) {
+                                    ContactsSelector(
+                                        title = "排除成员（不移出）",
+                                        contacts = contacts,
+                                        initialSelectedWxIds = excludeState,
+                                        onDismiss = onDismiss,
+                                        onConfirm = { selected ->
+                                            excludeState = selected
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            },
+                            headlineContent = { Text("排除成员") },
+                            supportingContent = {
+                                Text(if (excludeState.isEmpty()) "无" else "${excludeState.size} 个")
+                            }
+                        )
+                        ListItem(
                             modifier = Modifier.clickable { notifyState = !notifyState },
                             headlineContent = { Text("移出后群内提示") },
                             trailingContent = { Switch(checked = notifyState, onCheckedChange = null) }
@@ -214,6 +247,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             WePrefs.putStringSet(KEY_GROUPS, whitelistState)
                             WePrefs.putString(KEY_KEYWORDS, keywordsState.trim())
                             WePrefs.putBool(KEY_NOTIFY, notifyState)
+                            WePrefs.putStringSet(KEY_EXCLUDE, excludeState)
                             if (whitelistState.isEmpty()) {
                                 showToast(context, "未选择生效群，不会执行")
                             } else if (keywordsState.isBlank()) {

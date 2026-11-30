@@ -61,6 +61,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private const val KEY_REVOKE = "group_ad_kick_revoke"
     private const val KEY_KICK = "group_ad_kick_kick"
     private const val KEY_NOTIFY = "group_ad_kick_notify"
+    private const val KEY_EXCLUDE = "group_manage_exclude_members"
 
     /** 消息大类：0 链接 / 1 小程序 / 2 名片 / 3 文件 / 4 图片 */
     private val TYPE_LABELS = listOf("链接", "小程序", "名片", "文件", "图片")
@@ -126,6 +127,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
         val sender = raw.substringBefore(':', "").trim()
         if (sender.isEmpty() || sender.length > 64 || sender.any { it == ' ' || it == '\n' }) return
+        if (sender in excludedMembers()) return
 
         val createTime = runCatching { values.getAsLong("createTime") }.getOrNull()
         if (createTime != null && System.currentTimeMillis() / 1000 - createTime > 60) return
@@ -168,6 +170,9 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
     private fun kickEnabled(): Boolean =
         runCatching { WePrefs.getBoolOrDef(KEY_KICK, false) }.getOrDefault(false)
+
+    private fun excludedMembers(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_EXCLUDE, emptySet()) }.getOrDefault(emptySet())
 
     private fun notifyEnabled(): Boolean =
         runCatching { WePrefs.getBoolOrDef(KEY_NOTIFY, true) }.getOrDefault(true)
