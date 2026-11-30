@@ -20,7 +20,7 @@ import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.fs.KnownPaths
+import android.os.Environment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,13 +28,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.nio.file.Files
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.io.path.div
-import kotlin.io.path.pathString
 
 /**
  * 朋友圈导出：把自己的朋友圈导出为 Markdown 或 JSON。
@@ -120,17 +118,20 @@ object MomentsExport : ClickableFeature() {
                     return@launch
                 }
 
-                val dir = KnownPaths.moduleData / "moments_export"
-                Files.createDirectories(dir)
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "WCX"
+                )
+                dir.mkdirs()
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                 val name = "朋友圈_$stamp" + if (asJson) ".json" else ".md"
-                val file = dir / name
+                val file = File(dir, name)
                 val content = if (asJson) buildJson(items) else buildMarkdown(items)
-                Files.write(file, content.toByteArray(Charsets.UTF_8))
+                file.writeText(content, Charsets.UTF_8)
 
-                WeLogger.i(TAG, "exported ${items.size} -> ${file.pathString}")
+                WeLogger.i(TAG, "exported ${items.size} -> ${file.absolutePath}")
                 withContext(Dispatchers.Main) {
-                    showToast(context, "已导出 ${items.size} 条 → ${file.pathString}")
+                    showToast(context, "已导出 ${items.size} 条 → ${file.absolutePath}")
                 }
             } catch (e: CancellationException) {
                 throw e

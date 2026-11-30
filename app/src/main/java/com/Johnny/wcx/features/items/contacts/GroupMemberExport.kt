@@ -117,7 +117,9 @@ object GroupMemberExport : ClickableFeature() {
         )
         dir.mkdirs()
         val safeName = groupName.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(24)
-        val file = File(dir, "wcx_group_${safeName}_${System.currentTimeMillis()}.csv")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val file = File(dir, "wcx_group_${safeName}_$stamp.csv")
 
         FileWriter(file, Charsets.UTF_8).use { writer ->
             writer.write("微信ID,昵称,群昵称,微信号,备注\n")
