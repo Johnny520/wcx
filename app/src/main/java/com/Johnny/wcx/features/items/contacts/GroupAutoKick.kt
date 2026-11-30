@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
 @Feature(
     name = "进群自动移出",
     categories = ["联系人与群组"],
-    description = "新成员进群时昵称命中关键词则移出本群"
+    description = "新成员进群时，昵称命中关键词或属于指定名单则移出本群（需群主/管理员，失败会回显原因）"
 )
 object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
