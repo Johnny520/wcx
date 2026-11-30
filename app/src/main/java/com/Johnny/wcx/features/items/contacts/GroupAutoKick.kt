@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
-import com.Johnny.wcx.features.api.core.WeGroupApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
@@ -138,11 +137,11 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                     WeLogger.d(TAG, "skip: ${member.wxId} 未命中关键词也不在指定成员")
                     return@launch
                 }
-                withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, member.wxId) }
-                WeLogger.i(TAG, "kick sent: ${member.wxId} from $talker")
+                val result = GroupMemberOps.kickAndVerify(talker, member.wxId)
+                WeLogger.i(TAG, "kick ${member.wxId} from $talker -> ${result.message}")
                 if (notifyEnabled()) {
                     withContext(Dispatchers.IO) {
-                        WeMessageApi.sendText(talker, "〔自动移出〕${member.displayName}")
+                        WeMessageApi.sendText(talker, "〔自动移出〕${member.displayName}：${result.message}")
                     }
                 }
             }.onFailure { WeLogger.e(TAG, "auto kick failed", it) }

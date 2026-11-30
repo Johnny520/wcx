@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
-import com.Johnny.wcx.features.api.core.WeGroupApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
@@ -227,17 +226,15 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                     return@runCatching
                 }
                 val blocked = mode == MODE_WARN_THEN_BLOCK || mode == MODE_BLOCK
-                if (blocked) {
-                    GroupMemberBlock.blockMember(talker, sender, hide = true)
+                val outcome = if (blocked) {
+                    val ok = GroupMemberBlock.blockMember(talker, sender, hide = true)
+                    if (ok) "已在本机屏蔽（只有自己看不到他的消息）" else "本机屏蔽失败"
                 } else {
-                    withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, sender) }
+                    GroupMemberOps.kickAndVerify(talker, sender).message
                 }
                 if (addToBlacklist()) blacklistAdd(sender)
                 withContext(Dispatchers.IO) {
-                    WeMessageApi.sendText(
-                        talker,
-                        "〔群规处理〕${displayName(talker, sender)} 因$typeLabel 已被${if (blocked) "本群屏蔽" else "移出群聊"}"
-                    )
+                    WeMessageApi.sendText(talker, "〔群规处理〕${displayName(talker, sender)} 因$typeLabel $outcome")
                 }
                 resetWarn(talker, sender)
                 WeLogger.i(TAG, "handled mode=$mode type=$category sender=$sender group=$talker")

@@ -14,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
-import com.Johnny.wcx.features.api.core.WeGroupApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.SelfProfileField
 import com.Johnny.wcx.features.api.core.models.WeContact
@@ -65,6 +64,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
     private const val TAG = "GroupAdminCmd"
 
     private const val KEY_PREFIX = "group_admin_cmd_prefix"
+    private const val KEY_ALLOW_MOD = "group_admin_cmd_allow_moderator"
     private const val DEFAULT_PREFIX = "#"
 
     private const val KEY_BLACKLIST = "group_ad_kick_blacklist"
@@ -94,11 +94,23 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
 
         val talker = values.getAsString("talker") ?: return
         if (!talker.isGroupChatWxId) return
-        // 只认自己发的指令
-        if ((values.getAsInteger("isSend") ?: 0) != 1) return
         if ((values.getAsInteger("type") ?: 1) != 1) return
 
-        val raw = values.getAsString("content")?.trim() ?: return
+        val rawContent = values.getAsString("content")?.trim() ?: return
+        val isSelf = (values.getAsInteger("isSend") ?: 0) == 1
+        if (!isSelf) {
+            // 别人发的：只有「群协管」名单里的成员才执行
+            if (!allowModeratorCommands()) return
+            val sender = rawContent.substringBefore(':', "").trim()
+            if (sender.isEmpty() || sender.length > 64) return
+            if (!GroupModerators.isModerator(talker, sender)) return
+        }
+
+        // 自己发的是纯文本；别人发的是 "wxid:\n正文"
+        val raw = if (isSelf) rawContent else {
+            val idx = rawContent.indexOf(":\n")
+            if (idx >= 0) rawContent.substring(idx + 2).trim() else rawContent
+        }
         val prefix = prefix()
         if (prefix.isEmpty() || !raw.startsWith(prefix)) return
 
@@ -121,15 +133,10 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg（可在群成员列表确认昵称）")
                 if (member.wxId == selfWxId()) return reply(groupId, "不能对自己执行")
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching { WeGroupApi.delMember(groupId, member.wxId) }.isSuccess
-                }
-                if (ok) {
-                    reply(groupId, "已移出：${member.nickname}")
-                    WeLogger.i(TAG, "kick ${member.wxId} from $groupId")
-                } else {
-                    reply(groupId, "移出失败：可能没有群管理权限")
-                }
+                // delMember 只是把请求发出去，必须回查群成员才能确认结果
+                val result = GroupMemberOps.kickAndVerify(groupId, member.wxId)
+                reply(groupId, "${member.nickname}：${result.message}")
+                WeLogger.i(TAG, "kick ${member.wxId} from $groupId -> ${result.message}")
             }
 
             "警告", "warn" -> {
@@ -217,6 +224,9 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
         WeDatabaseApi.getSelfProfileField(SelfProfileField.WXID) as? String
     }.getOrNull().orEmpty()
 
+    private fun allowModeratorCommands(): Boolean =
+        runCatching { WePrefs.getBoolOrDef(KEY_ALLOW_MOD, true) }.getOrDefault(true)
+
     private fun prefix(): String =
         runCatching { WePrefs.getStringOrDef(KEY_PREFIX, DEFAULT_PREFIX) }.getOrDefault(DEFAULT_PREFIX)
 
@@ -225,6 +235,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var prefixState by remember { mutableStateOf(prefix()) }
+            var allowModState by remember { mutableStateOf(allowModeratorCommands()) }
             val selfId = remember { selfWxId() }
 
             AlertDialogContent(
@@ -245,6 +256,12 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                         )
                         Text("当前账号：${selfId.ifBlank { "未知" }}")
                         ListItem(
+                            modifier = Modifier.clickable { allowModState = !allowModState },
+                            headlineContent = { Text("允许群协管发指令") },
+                            supportingContent = { Text("开启后，「群协管」名单里的成员发的指令也会执行") },
+                            trailingContent = { androidx.compose.material3.Switch(checked = allowModState, onCheckedChange = null) }
+                        )
+                        ListItem(
                             headlineContent = { Text("提示") },
                             supportingContent = { Text("移出需要自己是群主或管理员，否则微信会拒绝并回显失败原因") }
                         )
@@ -254,6 +271,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                     Button({
                         runCatching {
                             WePrefs.putString(KEY_PREFIX, prefixState.ifBlank { DEFAULT_PREFIX })
+                            WePrefs.putBool(KEY_ALLOW_MOD, allowModState)
                             showToast(context, "已保存")
                         }.onFailure {
                             WeLogger.e(TAG, "save failed", it)
