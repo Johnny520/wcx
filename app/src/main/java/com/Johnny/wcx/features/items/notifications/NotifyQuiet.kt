@@ -29,6 +29,7 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.TargetProcesses
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,10 @@ object NotifyQuiet : ClickableFeature(), IResolveDex {
     private const val KEY_START = "notify_quiet_start"
     private const val KEY_END = "notify_quiet_end"
     private const val KEY_EXCEPT = "notify_quiet_except"
+
+    /** 微信通知在主进程 / 推送进程都会处理，两个进程都要 hook 才完整。 */
+    override val shouldLoadInCurrentProcess: Boolean
+        get() = TargetProcesses.isInMain || TargetProcesses.currentType == TargetProcesses.PROC_PUSH
 
     private val methodDealNotify by dexMethod(allowFailure = true) {
         searchPackages("com.tencent.mm.booter.notification")

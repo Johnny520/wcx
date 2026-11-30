@@ -58,6 +58,9 @@ object MessageWebhook : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
     private const val KEY_KEYWORDS = "webhook_keywords"
 
     private const val TIMEOUT_MS = 8000
+    private const val MAX_PER_SECOND = 5
+
+    private val sendTimes = ArrayDeque<Long>()
 
     private var scope: CoroutineScope? = null
 
@@ -113,6 +116,8 @@ object MessageWebhook : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
         val type = values.getAsInteger("type") ?: 0
         val createTime = runCatching { values.getAsLong("createTime") }.getOrNull() ?: 0L
 
+        if (!tryConsumeRate()) return
+
         currentScope.launch {
             runCatching {
                 val payload = JSONObject()
@@ -126,6 +131,17 @@ object MessageWebhook : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
                 val ok = postJson(target, payload.toString())
                 WeLogger.d(TAG, "webhook ${if (ok) "ok" else "failed"} talker=$talker")
             }.onFailure { WeLogger.e(TAG, "webhook failed", it) }
+        }
+    }
+
+    /** 每条消息一个协程，高频会话可能瞬间打出几十个连接，这里做秒级限流。 */
+    private fun tryConsumeRate(): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(sendTimes) {
+            while (sendTimes.isNotEmpty() && now - sendTimes.first() > 1000L) sendTimes.removeFirst()
+            if (sendTimes.size >= MAX_PER_SECOND) return false
+            sendTimes.addLast(now)
+            return true
         }
     }
 
@@ -207,6 +223,9 @@ object MessageWebhook : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
                             if (enableState && u.isNotBlank() && !u.startsWith("http")) {
                                 showToast(context, "地址需要以 http 开头")
                                 return@runCatching
+                            }
+                            if (enableState && u.startsWith("http://")) {
+                                showToast(context, "Android 9+ 默认禁止明文 HTTP，建议改成 https")
                             }
                             WePrefs.putBool(KEY_ENABLE, enableState)
                             WePrefs.putString(KEY_URL, u)

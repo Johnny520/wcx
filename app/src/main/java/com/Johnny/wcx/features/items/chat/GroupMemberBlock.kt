@@ -84,7 +84,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
      *
      * @param hide true=完全隐藏（消息不落库），false=静默（保留在日志里可回看）
      */
-    fun blockMember(groupId: String, wxId: String, hide: Boolean = true): Boolean = runCatching {
+    fun blockMember(groupId: String, wxId: String, hide: Boolean = true): Boolean = synchronized(this) { runCatching {
         if (groupId.isBlank() || wxId.isBlank()) return false
         val rules = loadRules()
         val idx = rules.indexOfFirst { it.g == groupId }
@@ -101,7 +101,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
     }.getOrElse {
         WeLogger.e(TAG, "blockMember failed", it)
         false
-    }
+    } }
 
     private fun saveRules(rules: List<GroupRule>) {
         runCatching { WePrefs.putString(KEY_RULES, json.encodeToString(rules)) }

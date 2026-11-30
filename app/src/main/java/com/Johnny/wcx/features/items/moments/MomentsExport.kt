@@ -111,7 +111,9 @@ object MomentsExport : ClickableFeature() {
                     )
                 )
                 if (items.isEmpty()) {
-                    withContext(Dispatchers.Main) { showToast(context, "没有可导出的朋友圈") }
+                    withContext(Dispatchers.Main) {
+                        showToast(context, "没有读取到朋友圈数据；若确认有内容，可能是当前微信版本的数据层未适配")
+                    }
                     return@launch
                 }
 
