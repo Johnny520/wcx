@@ -379,6 +379,10 @@ object ConversationAggregation : ClickableFeature(),
                 null
             }
         }
+        // 归拢文件夹行的头像：把文件夹 id 重定向成「最近活跃成员」的 wxId 交给微信加载。
+        // 头像 hook 在「自定义好友头像」没开时也不会被装，所以这里主动 ensure 一次。
+        CustomLocalFriendAvatars.ensureAvatarHooks()
+        CustomLocalFriendAvatars.setFolderAvatarSupport(true, ::isFolderId)
 
         // Restore the materialized folder rows when re-enabled at runtime (DB already up), since
         // onDisable released them. On cold startup the DB isn't ready yet and this is a no-op —
@@ -393,6 +397,7 @@ object ConversationAggregation : ClickableFeature(),
         WeStartActivityApi.removeListener(this)
         WeDatabaseApi.removeDatabaseSwitchListener(::onDatabaseSwitched)
         CustomLocalFriendAvatars.fallbackUsernameProvider = null
+        CustomLocalFriendAvatars.setFolderAvatarSupport(false)
         stopRefreshThread()
 
         // Release every folder back to the homepage — unmap members and delete all wekit_folder_*

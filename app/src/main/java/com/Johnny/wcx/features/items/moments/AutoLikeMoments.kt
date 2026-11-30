@@ -322,15 +322,25 @@ object AutoLikeMoments : AutoMomentsBase(),
 
         WeLogger.d(TAG, "queryCachedTargetSnsIds: sql=$sql, args=${args.joinToString(",")}")
 
-        val result = mutableListOf<Long>()
-        WeDatabaseApi.rawQuery(sql, args).use { cursor ->
-            WeLogger.d(TAG, "queryCachedTargetSnsIds: cursor count=${cursor.count}")
-            while (cursor.moveToNext()) {
-                val snsId = cursor.getLong(0)
-                WeLogger.d(TAG, "queryCachedTargetSnsIds: found snsId=$snsId")
-                result += snsId
-            }
+        val stringArgs = args.map { it.toString() }.toTypedArray()
+
+        // 朋友圈数据在独立的 SnsMicroMsg.db 里，主库查 SnsInfo 会报 no such table。
+        if (WeMomentsApi.isSnsDbAvailable()) {
+            val rows = runCatching { WeMomentsApi.querySnsDb(sql, stringArgs) }.getOrDefault(emptyList())
+            WeLogger.d(TAG, "queryCachedTargetSnsIds: ${rows.size} rows from sns db")
+            return rows.mapNotNull { (it["snsId"] as? Number)?.toLong() }
         }
+
+        // 回退主库（老版本/定位失败时行为保持原样，且不缓存失败，下次还会重试）
+        val result = mutableListOf<Long>()
+        runCatching {
+            WeDatabaseApi.rawQuery(sql, args).use { cursor ->
+                WeLogger.d(TAG, "queryCachedTargetSnsIds: cursor count=${cursor.count}")
+                while (cursor.moveToNext()) {
+                    result += cursor.getLong(0)
+                }
+            }
+        }.onFailure { WeLogger.w(TAG, "queryCachedTargetSnsIds: 主库回退查询失败（SnsInfo 不在主库）: ${it.message}") }
         WeLogger.d(TAG, "queryCachedTargetSnsIds: returning ${result.size} results")
         return result
     }

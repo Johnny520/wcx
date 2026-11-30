@@ -876,6 +876,96 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
         return normalized.reflekt().firstMethodOrNull { name = "isDeadSource"; parameters(); superclass() }?.invoke() as? Boolean == true
     }
 
+    // ── 朋友圈库查询（SnsInfo / SnsObject 只在 SnsMicroMsg.db，主库 EnMicroMsg.db 没有这两张表） ──
+    //
+    // 以前自动点赞直接走 WeDatabaseApi.rawQuery，必然报 `no such table: SnsInfo`。
+    // 这里先拿 SnsCore.getSnsInfoStorage() 的实例，再按行为签名 ((String, String[]) -> Cursor)
+    // 找到真正的库对象（8.0.x 里它是被混淆的封装类，方法名不可预期），最后反射调 rawQuery。
+    @Volatile
+    private var snsDbResolved: Any? = null
+
+    private fun rawQueryMethodOf(target: Any): Method? = runCatching {
+        val cursorCls = android.database.Cursor::class.java
+        target.javaClass.declaredMethods.firstOrNull { m ->
+            m.parameterCount == 2 &&
+                m.parameterTypes[0] == String::class.java &&
+                m.parameterTypes[1] == Array<String>::class.java &&
+                cursorCls.isAssignableFrom(m.returnType)
+        }?.apply { isAccessible = true }
+    }.getOrNull()
+
+    /** 返回 (库对象, rawQuery 方法)；定位失败返回 null。 */
+    @Suppress("UNCHECKED_CAST")
+    private fun resolveSnsDb(): Pair<Any, Method>? {
+        (snsDbResolved as? Pair<Any, Method>)?.let { return it }
+
+        val storage = runCatching {
+            val m = methodGetSnsInfoStorage.method
+            m.isAccessible = true
+            m.invoke(null)
+        }.getOrNull() ?: run {
+            WeLogger.w(TAG, "resolveSnsDb: getSnsInfoStorage() 不可用")
+            return null
+        }
+
+        // 情况一：SnsInfoStorage 自己就有 rawQuery（部分版本 B(String,String[]) -> Cursor）
+        rawQueryMethodOf(storage)?.let { m ->
+            val pair = storage to m
+            snsDbResolved = pair
+            return pair
+        }
+
+        // 情况二：库对象是 storage 的某个字段（类型随小版本变，只按行为匹配）
+        storage.javaClass.declaredFields.forEach { f ->
+            runCatching {
+                f.isAccessible = true
+                val v = f.get(storage) ?: return@runCatching
+                val m = rawQueryMethodOf(v) ?: return@runCatching
+                val pair = v to m
+                snsDbResolved = pair
+                return pair
+            }
+        }
+        WeLogger.w(TAG, "resolveSnsDb: storage 及其字段里都找不到 rawQuery")
+        return null
+    }
+
+    /** 朋友圈库是否已经能定位（失败过一次会被清缓存，允许下次重试）。 */
+    fun isSnsDbAvailable(): Boolean = resolveSnsDb() != null
+
+    /** 在朋友圈库执行查询；失败返回空列表（调用方可回退主库）。 */
+    fun querySnsDb(sql: String, args: Array<String>? = null): List<Map<String, Any?>> {
+        val (target, method) = resolveSnsDb() ?: return emptyList()
+        val cursor = runCatching { method.invoke(target, sql, args) as? android.database.Cursor }
+            .getOrNull() ?: run {
+            WeLogger.w(TAG, "querySnsDb: invoke 返回 null")
+            return emptyList()
+        }
+        return runCatching {
+            cursor.use { c ->
+                val out = ArrayList<Map<String, Any?>>(c.count)
+                while (c.moveToNext()) {
+                    val row = HashMap<String, Any?>()
+                    for (i in 0 until c.columnCount) {
+                        row[c.getColumnName(i)] = when (c.getType(i)) {
+                            android.database.Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
+                            android.database.Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i)
+                            android.database.Cursor.FIELD_TYPE_STRING -> c.getString(i)
+                            android.database.Cursor.FIELD_TYPE_BLOB -> c.getBlob(i)
+                            else -> null
+                        }
+                    }
+                    out += row
+                }
+                out
+            }
+        }.getOrElse {
+            WeLogger.w(TAG, "querySnsDb failed: ${it.message}")
+            snsDbResolved = null
+            emptyList()
+        }
+    }
+
     fun getContent(snsInfo: Any?): ByteArray? {
         val normalized = normalizeSnsInfo(snsInfo) ?: return null
         return normalized.reflekt().firstFieldOrNull { name = "field_content"; superclass() }?.get() as? ByteArray
