@@ -66,6 +66,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
     private const val KEY_KEYWORDS = "group_autokick_keywords"
     private const val KEY_NOTIFY = "group_autokick_notify"
     private const val KEY_EXCLUDE = "group_manage_exclude_members"
+    private const val KEY_MEMBERS = "group_autokick_members"
 
     private const val MAX_PER_MINUTE = 3
 
@@ -101,12 +102,17 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
         if (talker !in enabledGroups()) return
 
         val keywords = parseKeywords()
-        if (keywords.isEmpty()) return
+        val memberList = memberSet()
+        if (keywords.isEmpty() && memberList.isEmpty()) return
 
         val event = GroupSystemMsgParser.parse(values.getAsString("content")) ?: return
         if (event.kind != GroupSystemEventKind.JOIN) return
         if (event.targets.isEmpty()) return
-        if (event.targets.none { name -> keywords.any { name.contains(it, ignoreCase = true) } }) return
+
+        val keywordHit = keywords.isNotEmpty() &&
+            event.targets.any { name -> keywords.any { name.contains(it, ignoreCase = true) } }
+        // 没命中关键词时，还有可能是「指定成员」重新进群，需要查完 wxid 再判断
+        if (!keywordHit && memberList.isEmpty()) return
 
         if (!tryConsumeQuota(talker)) {
             WeLogger.d(TAG, "rate limited for $talker")
@@ -126,6 +132,10 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                 val member = matched.first()
                 if (member.wxId in excludedMembers()) {
                     WeLogger.d(TAG, "skip: ${member.wxId} is excluded")
+                    return@launch
+                }
+                if (!keywordHit && member.wxId !in memberList) {
+                    WeLogger.d(TAG, "skip: ${member.wxId} 未命中关键词也不在指定成员")
                     return@launch
                 }
                 withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, member.wxId) }
@@ -148,6 +158,9 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
             .map { it.trim() }
             .filter { it.isNotEmpty() && it.length <= 32 }
             .distinct()
+
+    private fun memberSet(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_MEMBERS, emptySet()) }.getOrDefault(emptySet())
 
     private fun excludedMembers(): Set<String> =
         runCatching { WePrefs.getStringSetOrDef(KEY_EXCLUDE, emptySet()) }.getOrDefault(emptySet())
@@ -176,6 +189,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
             var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
             var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
             var excludeState by remember { mutableStateOf(excludedMembers()) }
+            var memberState by remember { mutableStateOf(memberSet()) }
 
             LaunchedEffect(Unit) {
                 groups = withContext(Dispatchers.IO) {
@@ -221,6 +235,29 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
+                                        title = "指定成员（进群即移出）",
+                                        contacts = contacts,
+                                        initialSelectedWxIds = memberState,
+                                        onDismiss = onDismiss,
+                                        onConfirm = { selected ->
+                                            memberState = selected
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            },
+                            headlineContent = { Text("指定成员") },
+                            supportingContent = {
+                                Text(
+                                    if (memberState.isEmpty()) "未选择（仅按昵称关键词移出）"
+                                    else "${memberState.size} 人，进群即移出"
+                                )
+                            }
+                        )
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                showComposeDialog(context) {
+                                    ContactsSelector(
                                         title = "排除成员（不移出）",
                                         contacts = contacts,
                                         initialSelectedWxIds = excludeState,
@@ -251,6 +288,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             WePrefs.putString(KEY_KEYWORDS, keywordsState.trim())
                             WePrefs.putBool(KEY_NOTIFY, notifyState)
                             WePrefs.putStringSet(KEY_EXCLUDE, excludeState)
+                            WePrefs.putStringSet(KEY_MEMBERS, memberState)
                             if (whitelistState.isEmpty()) {
                                 showToast(context, "未选择生效群，不会执行")
                             } else if (keywordsState.isBlank()) {
