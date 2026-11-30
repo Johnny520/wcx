@@ -1171,11 +1171,14 @@ object MiuixSettingsPage {
                     param.result = null
                 }
             }
-            listOf(
-                Activity::class.java,
-                androidx.fragment.app.FragmentActivity::class.java,
-                activity.javaClass
-            ).distinct().forEach { clazz ->
+            // 沿父类链 hook：微信的 MMFragmentActivity 等中间基类可能覆写了 dispatchKeyEvent，
+            // 只 hook Activity 与最末子类会漏掉覆写点。
+            generateSequence<Class<*>>(activity.javaClass) { it.superclass }
+                .takeWhile { it != null && it != Any::class.java }
+                .take(8)
+                .toList()
+                .distinct()
+                .forEach { clazz ->
                 try {
                     activityBackHooks.addAll(XposedBridge.hookAllMethods(clazz, "dispatchKeyEvent", keyHook))
                 } catch (_: Throwable) {
