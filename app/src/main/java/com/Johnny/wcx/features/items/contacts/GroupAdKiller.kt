@@ -73,6 +73,11 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private const val KEY_WARN_DATA = "group_ad_kick_warn_data"
     private const val KEY_KEYWORDS = "group_ad_kick_keywords"
     private const val KEY_WHITELIST = "group_ad_kick_whitelist"
+    private const val KEY_MAX_LEN = "group_ad_kick_max_length"
+    private const val KEY_BURST_COUNT = "group_ad_kick_burst_count"
+    private const val KEY_BURST_SEC = "group_ad_kick_burst_seconds"
+    private const val KEY_ADD_BLACKLIST = "group_ad_kick_add_blacklist"
+    private const val KEY_BLACKLIST = "group_ad_kick_blacklist"
 
     // ---------- 单群覆盖（suffix: types / mode / limit） ----------
     private const val KEY_GROUP_PREFIX = "group_ad_kick_g_"
@@ -94,6 +99,10 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private const val C_PHONE = 6
     private const val C_WXID = 7
     private const val C_KEYWORD = 8
+    private const val C_FLOOD_LONG = 9
+    private const val C_FLOOD_BURST = 10
+    /** 内部类型：命中黑名单，不参与类型勾选 */
+    private const val C_BLACKLIST = 99
 
     private val TYPE_LABELS = listOf(
         "网页链接",
@@ -104,7 +113,9 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         "图片",
         "手机号",
         "微信号 / QQ 号",
-        "自定义关键词"
+        "自定义关键词",
+        "超长消息（炸群）",
+        "连续刷屏"
     )
 
     /** 处理方式下标 */
@@ -136,6 +147,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
     private var scope: CoroutineScope? = null
     private val handleTimes = HashMap<String, ArrayDeque<Long>>()
+    private val burstTimes = HashMap<String, ArrayDeque<Long>>()
 
     override fun onEnable() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -172,13 +184,20 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         if (sender.isEmpty() || sender.length > 64 || sender.any { it == ' ' || it == '\n' }) return
         if (sender in excludedMembers()) return
 
-        val category = detectCategory(msgType, raw) ?: return
-        if (category.toString() !in types) return
-
         // 白名单词命中：不处理
         val content = textBody(raw)
         val whitelist = splitWords(WePrefs.getStringOrDef(KEY_WHITELIST, ""))
         if (whitelist.isNotEmpty() && whitelist.any { content.contains(it, ignoreCase = true) }) return
+
+        val black = blacklist().contains(sender)
+        val category = if (black) {
+            C_BLACKLIST
+        } else {
+            detectCategory(msgType, raw) ?: detectFlood(talker, sender, raw)
+        } ?: return
+
+        // 黑名单成员不看类型开关，其余按本群启用的类型过滤
+        if (category != C_BLACKLIST && category.toString() !in types) return
 
         val createTime = runCatching { values.getAsLong("createTime") }.getOrNull()
         if (createTime != null && System.currentTimeMillis() / 1000 - createTime > 60) return
@@ -187,7 +206,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         val mode = modeFor(talker)
         val limit = limitFor(talker)
         val count = bumpWarn(talker, sender)
-        val typeLabel = TYPE_LABELS.getOrNull(category) ?: "违规消息"
+        val typeLabel = if (category == C_BLACKLIST) "在黑名单中" else TYPE_LABELS.getOrNull(category) ?: "违规消息"
 
         // 判定是否到达处置点（limit = 0 表示首次即处置）
         val overLimit = limit <= 0 || count >= limit
@@ -213,6 +232,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 } else {
                     withContext(Dispatchers.IO) { WeGroupApi.delMember(talker, sender) }
                 }
+                if (addToBlacklist()) blacklistAdd(sender)
                 withContext(Dispatchers.IO) {
                     WeMessageApi.sendText(
                         talker,
@@ -223,6 +243,36 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 WeLogger.i(TAG, "handled mode=$mode type=$category sender=$sender group=$talker")
             }.onFailure { WeLogger.e(TAG, "handle failed", it) }
         }
+    }
+
+    /**
+     * 炸群 / 刷屏判定（对应微X 的防炸群 bomb_prevention）：
+     * 1. 单条消息长度超过阈值；
+     * 2. 窗口期内连续发送达到阈值。
+     */
+    private fun detectFlood(groupId: String, sender: String, raw: String): Int? {
+        val body = textBody(raw)
+        val maxLen = maxLength()
+        if (maxLen in 1..20000 && body.length > maxLen) return C_FLOOD_LONG
+
+        val count = burstCount()
+        val seconds = burstSeconds()
+        if (count in 2..50 && seconds in 1..600) {
+            val key = "$groupId|$sender"
+            val now = System.currentTimeMillis()
+            val queue = synchronized(burstTimes) {
+                burstTimes.getOrPut(key) { ArrayDeque() }
+            }
+            synchronized(queue) {
+                while (queue.isNotEmpty() && now - queue.first() > seconds * 1000L) queue.removeFirst()
+                queue.addLast(now)
+                if (queue.size >= count) {
+                    queue.clear()
+                    return C_FLOOD_BURST
+                }
+            }
+        }
+        return null
     }
 
     // ==================== 识别 ====================
@@ -352,6 +402,29 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
     private fun resetHours(): Int =
         runCatching { WePrefs.getIntOrDef(KEY_RESET_HOURS, DEFAULT_RESET_HOURS) }.getOrDefault(DEFAULT_RESET_HOURS)
 
+    private fun maxLength(): Int =
+        runCatching { WePrefs.getIntOrDef(KEY_MAX_LEN, 800) }.getOrDefault(800)
+
+    private fun burstCount(): Int =
+        runCatching { WePrefs.getIntOrDef(KEY_BURST_COUNT, 6) }.getOrDefault(6)
+
+    private fun burstSeconds(): Int =
+        runCatching { WePrefs.getIntOrDef(KEY_BURST_SEC, 10) }.getOrDefault(10)
+
+    private fun addToBlacklist(): Boolean =
+        runCatching { WePrefs.getBoolOrDef(KEY_ADD_BLACKLIST, true) }.getOrDefault(true)
+
+    private fun blacklist(): Set<String> =
+        runCatching { WePrefs.getStringSetOrDef(KEY_BLACKLIST, emptySet()) }.getOrDefault(emptySet())
+
+    private fun blacklistAdd(wxId: String) {
+        runCatching {
+            val cur = blacklist().toMutableSet()
+            if (cur.size > 2000) cur.clear()
+            if (cur.add(wxId)) WePrefs.putStringSet(KEY_BLACKLIST, cur)
+        }.onFailure { WeLogger.e(TAG, "blacklist add failed", it) }
+    }
+
     private fun globalMode(): Int =
         runCatching { WePrefs.getIntOrDef(KEY_MODE, MODE_WARN_THEN_BLOCK) }.getOrDefault(MODE_WARN_THEN_BLOCK)
 
@@ -390,6 +463,11 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
             var resetState by remember { mutableStateOf(resetHours().toString()) }
             var keywordsState by remember { mutableStateOf(WePrefs.getStringOrDef(KEY_KEYWORDS, "")) }
             var whitelistState by remember { mutableStateOf(WePrefs.getStringOrDef(KEY_WHITELIST, "")) }
+            var maxLenState by remember { mutableStateOf(maxLength().toString()) }
+            var burstCountState by remember { mutableStateOf(burstCount().toString()) }
+            var burstSecState by remember { mutableStateOf(burstSeconds().toString()) }
+            var addBlackState by remember { mutableStateOf(addToBlacklist()) }
+            var blackState by remember { mutableStateOf(blacklist()) }
             var groups by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
 
             LaunchedEffect(Unit) {
@@ -459,6 +537,45 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             onValueChange = { whitelistState = it },
                             label = { Text("白名单词（命中不处理，逗号分隔）") },
                             modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = maxLenState,
+                            onValueChange = { maxLenState = it.filter { c -> c.isDigit() }.take(5) },
+                            label = { Text("单条超长判定（字符数，0 关闭）") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = burstCountState,
+                            onValueChange = { burstCountState = it.filter { c -> c.isDigit() }.take(2) },
+                            label = { Text("刷屏判定：窗口内消息条数（0 关闭）") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = burstSecState,
+                            onValueChange = { burstSecState = it.filter { c -> c.isDigit() }.take(3) },
+                            label = { Text("刷屏判定：窗口秒数") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        ListItem(
+                            modifier = Modifier.clickable { addBlackState = !addBlackState },
+                            headlineContent = { Text("处置后加入黑名单") },
+                            supportingContent = { Text("拉黑后该成员再发言/进群会直接按规则处理") },
+                            trailingContent = { Switch(checked = addBlackState, onCheckedChange = null) }
+                        )
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                if (blackState.isNotEmpty()) {
+                                    blackState = emptySet()
+                                    runCatching { WePrefs.putStringSet(KEY_BLACKLIST, emptySet()) }
+                                    showToast(context, "已清空黑名单")
+                                } else {
+                                    showToast(context, "黑名单为空")
+                                }
+                            },
+                            headlineContent = { Text("黑名单") },
+                            supportingContent = { Text("${blackState.size} 人，点击清空") }
                         )
 
                         Text("怎么处理")
@@ -554,6 +671,10 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             WePrefs.putInt(KEY_RESET_HOURS, resetState.toIntOrNull()?.coerceIn(1, 720) ?: DEFAULT_RESET_HOURS)
                             WePrefs.putString(KEY_KEYWORDS, keywordsState)
                             WePrefs.putString(KEY_WHITELIST, whitelistState)
+                            WePrefs.putInt(KEY_MAX_LEN, maxLenState.toIntOrNull()?.coerceIn(0, 20000) ?: 800)
+                            WePrefs.putInt(KEY_BURST_COUNT, burstCountState.toIntOrNull()?.coerceIn(0, 50) ?: 6)
+                            WePrefs.putInt(KEY_BURST_SEC, burstSecState.toIntOrNull()?.coerceIn(1, 600) ?: 10)
+                            WePrefs.putBool(KEY_ADD_BLACKLIST, addBlackState)
                             showToast(context, if (groupsState.isEmpty()) "未选择生效群，不会执行" else "已保存")
                         }.onFailure {
                             WeLogger.e(TAG, "save failed", it)
