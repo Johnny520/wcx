@@ -3,11 +3,13 @@ package com.Johnny.wcx.features.items.contacts
 import com.Johnny.wcx.R
 
 import android.app.Activity
+import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.Sensor
+import android.os.Bundle
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
@@ -36,6 +38,7 @@ import com.tencent.mm.ui.chatting.ChattingUI
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.isSubclassOf
 import com.Johnny.wcx.dexkit.abc.IResolveDex
+import com.Johnny.wcx.dexkit.dsl.DexMethodDelegate
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.api.core.WeConversationApi
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
@@ -204,6 +207,54 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
             .onFailure { WeLogger.w(TAG, "failed to unregister screen off receiver", it) }
     }
 
+    // --- 切后台自动恢复隐藏 ---
+    // 临时显示（#show / 三击标题 / 搜索框指令 / 定时显示）期间，只要微信整体退到后台
+    // （按 Home、切其他应用、锁屏），就立刻撤销临时显示。否则「临时看一眼」后放下手机，
+    // 再拿起来还是显示态，隐藏名单实际处于泄露状态。
+    private var activityVisibleCount = 0
+    private var backgroundLockRegistered = false
+
+    private val backgroundLockCallbacks = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) {
+            activityVisibleCount++
+        }
+
+        override fun onActivityStopped(activity: Activity) {
+            activityVisibleCount = (activityVisibleCount - 1).coerceAtLeast(0)
+            if (activityVisibleCount > 0) return
+            // 转屏 / 字体大小变化会重建 Activity，不是真的退后台。
+            if (activity.isChangingConfigurations) return
+            if (!temporarilyShown) return
+            temporarilyShown = false
+            autoRestoreHandler.removeCallbacksAndMessages(null)
+            autoRestorePosted = false
+            WeConversationApi.reloadConversations()
+            WeLogger.d(TAG, "app went background, temporary show revoked")
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    }
+
+    private fun registerBackgroundLock() {
+        if (backgroundLockRegistered) return
+        runCatching {
+            HostInfo.application.registerActivityLifecycleCallbacks(backgroundLockCallbacks)
+            backgroundLockRegistered = true
+            WeLogger.d(TAG, "registered background lock")
+        }.onFailure { WeLogger.w(TAG, "failed to register background lock", it) }
+    }
+
+    private fun unregisterBackgroundLock() {
+        if (!backgroundLockRegistered) return
+        backgroundLockRegistered = false
+        runCatching { HostInfo.application.unregisterActivityLifecycleCallbacks(backgroundLockCallbacks) }
+            .onFailure { WeLogger.w(TAG, "failed to unregister background lock", it) }
+    }
+
     private object ShakeDetector : SensorEventListener {
 
         private var sensorManager: SensorManager? = null
@@ -290,6 +341,7 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
                 .get()!! as Activity
 
             registerScreenOffReceiver()
+            registerBackgroundLock()
 
             // Triple-click on the main-screen title to toggle temporary show/hide.
             val titleView = context.window?.decorView
@@ -402,6 +454,7 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
     override fun onDisable() {
         uninstallSchedules()
         unregisterScreenOffReceiver()
+        unregisterBackgroundLock()
         ShakeDetector.stop()
         chattingUi?.clear()
         chattingUi = null
@@ -827,6 +880,19 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
                             confirmLabel = "确定",
                             dismissLabel = "取消",
                         )
+                        BaseWidget(
+                            iconPlaceholder = false,
+                            title = "隐藏面自检",
+                            description = "检查各隐藏面的关键锚点在当前微信版本是否已就绪",
+                            onClick = { showSurfaceDiagnostics(context) },
+                            trailingContent = {
+                                Icon(
+                                    MaterialSymbols.Outlined.Chevron_right,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                        )
                     }
                 },
                 dismissButton = {
@@ -834,6 +900,107 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
                 },
             )
         }
+    }
+
+    /**
+     * 隐藏面自检：列出每个隐藏面依赖的关键锚点是否解析成功。
+     *
+     * 这些委托大多带 allowFailure——解析失败不会让功能崩，但对应隐藏面会「开关开着却
+     * 静默不生效」。把未就绪的面明确列出来，避免用户误以为已经隐藏干净。
+     */
+    private fun showSurfaceDiagnostics(context: ComponentActivity) {
+        val items = surfaceDiagnostics()
+        val failed = items.filter { it.second == 2 }
+        val pending = items.filter { it.second == 1 }
+        showComposeDialog(context) {
+            AlertDialogContent(
+                title = { Text("隐藏面自检") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            when {
+                                failed.isNotEmpty() -> "以下 ${failed.size} 个面未就绪（开关开着也不会生效）："
+                                pending.isNotEmpty() -> "全部锚点已定位，${pending.size} 个面仍在解析中，稍后再看即可。"
+                                else -> "全部 ${items.size} 个隐藏面的关键锚点都已就绪。"
+                            }
+                        )
+                        items.forEach { (name, state, detail) ->
+                            Text((when (state) { 0 -> "✓ "; 1 -> "… "; else -> "✗ " }) + name)
+                            Text("    " + detail)
+                        }
+                        if (failed.isNotEmpty()) {
+                            Text(
+                                "锚点未就绪一般说明当前微信版本有变化。可在「模块自检」里重启异常功能，或等待版本适配。"
+                            )
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onDismiss) { Text("关闭") } },
+            )
+        }
+    }
+
+    /** 委托状态：0 正常 / 1 尚未解析 / 2 解析失败（占位）。 */
+    private fun delegateState(delegate: DexMethodDelegate): Int {
+        val descriptor = delegate.getDescriptorString() ?: return 1
+        return if (descriptor.contains("LauncherUI;->getInstance")) 2 else 0
+    }
+
+    internal fun surfaceDiagnostics(): List<Triple<String, Int, String>> {
+        val items = mutableListOf<Triple<String, Int, String>>()
+        fun probe(name: String, vararg probes: Pair<String, DexMethodDelegate>) {
+            val states = probes.map { it.first to delegateState(it.second) }
+            val failedKeys = states.filter { it.second == 2 }.map { it.first }
+            val pendingKeys = states.filter { it.second == 1 }.map { it.first }
+            items += Triple(
+                name,
+                when {
+                    failedKeys.isNotEmpty() -> 2
+                    pendingKeys.isNotEmpty() -> 1
+                    else -> 0
+                },
+                when {
+                    failedKeys.isNotEmpty() -> "未就绪：" + failedKeys.joinToString("、")
+                    pendingKeys.isNotEmpty() -> "正在解析：" + pendingKeys.joinToString("、")
+                    else -> "正常"
+                },
+            )
+        }
+        probe("会话列表 / 通讯录 / 搜索 / 未读角标", "SQL 查询过滤" to methodSqliteWrapperRawQuery)
+        probe("群成员列表", "成员列表重构" to methodSeeRoomMemberSetMemberList)
+        probe(
+            "@ 成员选择器",
+            "选择器列表" to methodSelectMemberUiGetMemberList,
+            "@ 预处理" to methodAtSomeoneMvvmListPreprocessList,
+        )
+        probe("收藏列表", "收藏适配器" to methodFavoriteAdapterSetDataList)
+        probe(
+            "视频号互动名单",
+            "点赞名单刷新" to methodFinderLikeDrawerRefresh,
+            "点赞名单翻页" to methodFinderLikeDrawerLoadMore,
+        )
+        probe(
+            "群内搜索成员",
+            "聊天室成员搜索" to methodFtsSearchChatroomMemberTask,
+            "通讯录成员搜索" to methodFtsSearchCommonChatroomUserTask,
+        )
+        probe("通讯录计数", "联系人计数" to methodNormalContactCount)
+        probe(
+            "朋友圈",
+            "朋友圈结构转换" to methodSnsInfoToSnsStruct,
+            "红点同步" to methodSnsSyncUpdateRedDotCache,
+        )
+        probe("拍一拍拦截", "拍一拍入库" to methodPatMsgInsert)
+        probe(
+            "音视频通话",
+            "来电卡片" to methodVoipMpLaunchIncomingCard,
+            "来电横幅" to methodVoipMpLaunchBanner,
+        )
+        return items
     }
 
     // WeChat's SQLite wrapper query: `ai5.d0.f(String sql, String[] args, int) -> Cursor` on 8.0.80
