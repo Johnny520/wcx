@@ -1112,6 +1112,14 @@ object MiuixSettingsPage {
                 h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 销毁页面 Owner 失败: ${it.message}", it)
             }
         }
+        /**
+         * 页面内「返回」统一入口：优先回上一级详情页；栈只有一层时（showFeature /
+         * Market / Manager 等直接打开的场景）关闭整个浮层。
+         * 页面内按钮之前直接调 popDetail()，栈只有一层时什么都不做——点了没反应、退不出去。
+         */
+        fun backOrClose() {
+            if (detailBackStack.size > 1) popDetail() else closePage()
+        }
         fun handleBack() {
             if (consumingBack) return
             consumingBack = true
@@ -1126,7 +1134,9 @@ object MiuixSettingsPage {
                 // 表现就是点返回和侧滑都退不出去。
                 closePage()
             }
-            page.post { consumingBack = false }
+            // 不依赖 page.post：页面被移除后 post 可能不执行，consumingBack 会卡在 true，
+            // 后续所有返回事件都会被吞掉（表现就是彻底退不出去）。
+            activity.window?.decorView?.postDelayed({ consumingBack = false }, 300L)
         }
         hostTag.close = { closePage() }
         if (floatingAgent) hostTag.collapseAgent = { closePage() }
@@ -1163,7 +1173,8 @@ object MiuixSettingsPage {
                     val event = param.args.firstOrNull { it is KeyEvent } as? KeyEvent ?: return
                     if (event.keyCode != KeyEvent.KEYCODE_BACK) return
                     if (!runCatching { page.parent != null }.getOrDefault(false)) return
-                    if (event.action == KeyEvent.ACTION_UP) {
+                    // 按下即处理：部分宿主会把 ACTION_UP 提前消费，等 UP 会表现为「按返回没反应」。
+                    if (event.action == KeyEvent.ACTION_DOWN) {
                         handleBack()
                     }
                     param.result = true
@@ -1298,7 +1309,7 @@ object MiuixSettingsPage {
                                 SettingsSearchPage(
                                     context = activity,
                                     providers = UIRegistry.get().getAllProviders(),
-                                    onBack = { popDetail() },
+                                    onBack = { backOrClose() },
                                     onOpenProvider = { provider, group ->
                                         openDetail(DetailPage.Feature(
                                             provider = provider,
@@ -1312,7 +1323,7 @@ object MiuixSettingsPage {
                                 FeatureGroupSettingsPage(
                                     group = targetPage.group,
                                     listState = featureGroupListStates.getOrPut(targetPage.group) { LazyListState() },
-                                    onBack = { popDetail() },
+                                    onBack = { backOrClose() },
                                     onOpenProvider = {
                                         openDetail(DetailPage.Feature(it, targetPage.group))
                                     }
@@ -1334,12 +1345,12 @@ object MiuixSettingsPage {
                             } else if (targetPage is DetailPage.ScriptPluginMarket) {
                                 PluginMarketUi.ScriptPluginMarketPage(
                                     context = activity,
-                                    onBack = { popDetail() }
+                                    onBack = { backOrClose() }
                                 )
                             } else if (targetPage is DetailPage.ScriptPluginManager) {
                                 ScriptPluginSettingsMiuixContent.ScriptPluginManagerPage(
                                     context = activity,
-                                    onBack = { popDetail() }
+                                    onBack = { backOrClose() }
                                 )
                             }
                             }
