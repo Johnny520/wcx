@@ -37,25 +37,41 @@ import dev.ujhhgtg.reflekt.utils.toClass
 )
 object AutoEnableNoCompressOnSendMedia : SwitchFeature() {
 
+    /** 装上即生效：这个功能的语义就是「默认帮我勾上原图」，不需要用户再手动开一次。 */
+    override val defaultEnabled: Boolean = true
+
     private const val TAG = "AutoEnableNoCompress"
 
     private const val PREVIEW_CLASS_ALBUM = "com.tencent.mm.plugin.gallery.ui.AlbumPreviewUI"
     private const val PREVIEW_CLASS_IMAGE = "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI"
+    private const val PREVIEW_CLASS_GALLERY_ENTRY = "com.tencent.mm.plugin.gallery.ui.GalleryEntryUI"
 
     private val PREVIEW_CLASSES = listOf(PREVIEW_CLASS_ALBUM, PREVIEW_CLASS_IMAGE)
+    private val EXTRA_STAGE_CLASSES = listOf(
+        PREVIEW_CLASS_GALLERY_ENTRY,
+        PREVIEW_CLASS_ALBUM,
+        PREVIEW_CLASS_IMAGE,
+    )
 
     private var callbacks: Application.ActivityLifecycleCallbacks? = null
 
     override fun onEnable() {
-        // 1) 老路：onCreate 前塞 extra（失败不影响后面的 UI 勾选）
-        PREVIEW_CLASSES.forEach { className ->
+        // 1) onCreate 前塞 extra：微信在预览页 initView 里读这几个键决定原图状态，
+        //    实测 8.0.80 会分别读 key_send_raw_image / send_raw_img 两个键，必须一起塞；
+        //    key_force_show_raw_image_button 保证「原图」按钮本身可见。
+        //    相册入口页也要挂：它会把自身 intent 的 extra 转交给预览页，早一步塞上更稳。
+        EXTRA_STAGE_CLASSES.forEach { className ->
             runCatching {
                 className.toClass().hookBeforeOnCreate {
                     val activity = thisObject as? Activity ?: return@hookBeforeOnCreate
-                    activity.intent?.putExtra("send_raw_img", true)
+                    val intent = activity.intent ?: return@hookBeforeOnCreate
+                    intent.putExtra("key_send_raw_image", true)
+                    intent.putExtra("send_raw_img", true)
+                    intent.putExtra("key_force_show_raw_image_button", true)
+                    WeLogger.i(TAG, "已写入原图 extra：$className")
                 }
-                WeLogger.d(TAG, "已挂 onCreate：$className")
-            }.onFailure { WeLogger.d(TAG, "挂 onCreate 失败（$className）：${it.message}") }
+                WeLogger.i(TAG, "已挂 onCreate：$className")
+            }.onFailure { WeLogger.w(TAG, "挂 onCreate 失败（$className）：${it.message}") }
         }
 
         // 2) 新路：页面出来后按资源名把「原图」勾上
@@ -65,11 +81,18 @@ object AutoEnableNoCompressOnSendMedia : SwitchFeature() {
                 val name = activity.javaClass.name
                 if (PREVIEW_CLASSES.none { it == name }) return
                 val decor = activity.window?.decorView ?: return
-                // 页面刚 resume 时勾选框可能还没布局完，稍等一下再扫。
-                Handler(Looper.getMainLooper()).postDelayed({
-                    runCatching { checkOriginal(decor) }
-                        .onFailure { WeLogger.w(TAG, "勾选原图失败", it) }
-                }, 300L)
+                // 页面刚 resume 时勾选框可能还没布局完，分三轮扫描（300ms / 1s / 2.5s）。
+                // 命中一次就停，避免非 Checkable 控件被重复点击反而取消勾选。
+                val clicked = java.util.concurrent.atomic.AtomicBoolean(false)
+                val handler = Handler(Looper.getMainLooper())
+                for ((index, delay) in longArrayOf(300L, 1000L, 2500L).withIndex()) {
+                    handler.postDelayed({
+                        if (clicked.get()) return@postDelayed
+                        runCatching {
+                            if (checkOriginal(decor)) clicked.set(true)
+                        }.onFailure { WeLogger.w(TAG, "勾选原图失败（第${index + 1}轮）", it) }
+                    }, delay)
+                }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -102,8 +125,13 @@ object AutoEnableNoCompressOnSendMedia : SwitchFeature() {
             if (view.id != View.NO_ID) {
                 val entry = runCatching { view.resources.getResourceEntryName(view.id) }
                     .getOrNull().orEmpty()
-                val looksOriginal = entry.contains("origin", ignoreCase = true) ||
-                    entry.contains("raw", ignoreCase = true)
+                // 命中「original / original_label / xxx_raw」这类控件，排除视频号
+                // （finder_original）、图标资源（icons_outlined_origin）等无关项。
+                val looksOriginal = (entry.contains("origin", ignoreCase = true) ||
+                    entry.contains("raw", ignoreCase = true)) &&
+                    !entry.contains("finder", ignoreCase = true) &&
+                    !entry.contains("icons", ignoreCase = true) &&
+                    !entry.contains("creative", ignoreCase = true)
                 if (looksOriginal && view.isShown) {
                     val checked = runCatching {
                         (view as? android.widget.Checkable)?.isChecked
