@@ -85,6 +85,9 @@
 * [群聊管理](features/contacts/group-chat-manage.md)
 * [进群自动移出](features/contacts/group-auto-kick.md)
 * [群广告清理](features/contacts/group-ad-kick.md)
+* [群管理命令](features/contacts/group-admin-command.md)
+* [群协管](features/contacts/group-moderators.md)
+* [群邀请统计](features/contacts/group-invite-stats.md)
 * [群签到](features/contacts/group-check-in.md)
 * [群活跃统计](features/contacts/group-stats.md)
 * [群成员导出](features/contacts/group-member-export.md)
@@ -233,3 +236,4 @@
 
 * [分类概览](features/easter_egg/README.md)
 * [愚人节彩蛋](features/easter_egg/april-fools.md)
+* [拍一拍自动回复](features/chat/nudge-auto-reply.md)

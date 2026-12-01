@@ -86,3 +86,4 @@
 - 隐藏消息头像 — 隐藏消息的用户头像 (Telegram 风格)
 - [消息截图](message-screenshot.md) — 长按消息可把这一条截成图片保存
 - [消息推送](message-webhook.md) — 把收到的消息以 JSON POST 到自建 Webhook
+- [拍一拍自动回复](nudge-auto-reply.md) — 别人拍一拍你时自动回一句，可设置文案、冷却与是否在群聊生效
