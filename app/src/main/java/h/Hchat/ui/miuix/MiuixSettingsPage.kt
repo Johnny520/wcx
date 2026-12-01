@@ -1066,7 +1066,14 @@ object MiuixSettingsPage {
             detailBackStack.add(SettingsNavKey(page))
         }
         fun popDetail() {
-            if (detailBackStack.size > 1) detailBackStack.removeLastOrNull()
+            if (detailBackStack.size > 1) {
+                detailBackStack.removeLastOrNull()
+            } else {
+                // 通过 showFeature / showScriptPluginMarket 等入口直接打开详情页时，
+                // 初始栈只有这一层：按返回应该关闭整个浮层，而不是「消费事件但什么都不做」，
+                // 那会导致点返回和侧滑都退不出去。
+                closePage()
+            }
         }
         val readmeDialogPlugin = mutableStateOf<ScriptPluginRuntime.ScriptPlugin?>(null)
         val configVersion = mutableStateOf(0)
@@ -1135,10 +1142,7 @@ object MiuixSettingsPage {
                 if (componentActivity != null) {
                     val callback = object : androidx.activity.OnBackPressedCallback(true) {
                         override fun handleOnBackPressed() {
-                            // 注意：匿名对象内不能写 ::page.isInitialized（K2 不支持对局部变量的引用），
-                            // 用 try 包住，未初始化时会被捕获。
-                            val attached = runCatching { page.parent != null }.getOrDefault(false)
-                            if (!attached) {
+                            if (!::page.isInitialized || page.parent == null) {
                                 isEnabled = false
                                 return
                             }
@@ -1160,8 +1164,7 @@ object MiuixSettingsPage {
             val keyHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val event = param.args.firstOrNull { it is KeyEvent } as? KeyEvent ?: return
-                    if (event.keyCode != KeyEvent.KEYCODE_BACK) return
-                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
+                    if (event.keyCode != KeyEvent.KEYCODE_BACK || page.parent == null) return
                     if (event.action == KeyEvent.ACTION_UP) {
                         handleBack()
                     }
@@ -1170,7 +1173,7 @@ object MiuixSettingsPage {
             }
             val pressedHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
+                    if (page.parent == null) return
                     handleBack()
                     param.result = null
                 }
