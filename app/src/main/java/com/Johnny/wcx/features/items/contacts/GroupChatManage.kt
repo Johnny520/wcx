@@ -208,6 +208,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             cmdOnState = GroupAdminCommand.isEnabled
                         }
 
+                        ActionRow("配置体检（检查勾了群却没生效的情况）") { showConfigCheckDialog(context) }
                         ActionRow("查看处理记录") { showActionLogDialog(context) }
 
                         SectionTitle("批量应用到所有群")
@@ -526,6 +527,106 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             headlineContent = { Text(title) },
             trailingContent = { Switch(checked = checked, onCheckedChange = null) }
         )
+    }
+
+    /**
+     * 配置体检：把「勾了群但不会生效」的情况挑出来。
+     *
+     * 这些都不是微信能力问题，而是配置本身矛盾——之前用户只能靠猜。
+     */
+    private fun checkConfig(context: Context): List<String> {
+        val issues = mutableListOf<String>()
+
+        val adGroups = adKickSet()
+        if (adGroups.isNotEmpty() && !GroupAdKick.isEnabled) {
+            issues += "群广告清理：已勾选 ${adGroups.size} 个群，但功能总开关未开启，不会执行"
+        }
+        if (GroupAdKick.isEnabled && adGroups.isEmpty()) {
+            issues += "群广告清理：功能已开启，但没选生效群，不会执行"
+        }
+        val adTypes = runCatching {
+            WePrefs.getStringSetOrDef("group_ad_kick_types", emptySet())
+        }.getOrDefault(emptySet())
+        if (adGroups.isNotEmpty() && adTypes.isEmpty()) {
+            issues += "群广告清理：没选识别类型，任何消息都不会命中"
+        }
+        val adMode = runCatching { WePrefs.getIntOrDef("group_ad_kick_mode", 1) }.getOrDefault(1)
+        if (adGroups.isNotEmpty() && (adMode == 2 || adMode == 4) && !GroupMemberBlock.isEnabled) {
+            // 移出模式依赖群权限，这个提示放在这里是为了提醒不是配置问题
+            issues += "群广告清理：处理方式为「移出群聊」，需要你是群主/管理员，否则会失败"
+        }
+
+        val kickGroups = kickSet()
+        if (kickGroups.isNotEmpty() && !KeywordKickMember.isEnabled) {
+            issues += "关键词踢人：已勾选 ${kickGroups.size} 个群，但功能总开关未开启"
+        }
+        if (KeywordKickMember.isEnabled && kickGroups.isEmpty()) {
+            issues += "关键词踢人：功能已开启，但没选生效群"
+        }
+        val kickWords = runCatching { WePrefs.getStringOrDef("group_kick_keywords", "") }
+            .getOrDefault("")
+        if (kickGroups.isNotEmpty() && kickWords.isBlank()) {
+            issues += "关键词踢人：关键词为空，不会触发"
+        }
+
+        val autoKickGroups = autoKickSet()
+        if (autoKickGroups.isNotEmpty() && !GroupAutoKick.isEnabled) {
+            issues += "进群自动移出：已勾选 ${autoKickGroups.size} 个群，但功能总开关未开启"
+        }
+        val autoKickWords = runCatching {
+            WePrefs.getStringOrDef("group_autokick_keywords", "")
+        }.getOrDefault("")
+        val autoKickMembers = runCatching {
+            WePrefs.getStringSetOrDef("group_autokick_members", emptySet())
+        }.getOrDefault(emptySet())
+        if (autoKickGroups.isNotEmpty() && autoKickWords.isBlank() && autoKickMembers.isEmpty()) {
+            issues += "进群自动移出：既没填昵称关键词也没选指定成员，不会触发"
+        }
+
+        val checkInGroups = checkInSet()
+        if (checkInGroups.isNotEmpty() && !GroupCheckIn.isEnabled) {
+            issues += "群签到：已勾选 ${checkInGroups.size} 个群，但功能总开关未开启"
+        }
+        val checkInWords = runCatching { WePrefs.getStringOrDef("group_checkin_words", "") }
+            .getOrDefault("")
+        if (checkInGroups.isNotEmpty() && checkInWords.isBlank()) {
+            issues += "群签到：签到词为空，不会触发"
+        }
+
+        if (noticeGroups(context).isNotEmpty() && !noticeEnabled(context)) {
+            issues += "进退群提醒：已指定 ${noticeGroups(context).size} 个群，但提醒总开关关闭"
+        }
+
+        val mods = GroupModerators.unifiedModerators()
+        if (mods.isNotEmpty() && !GroupAdminCommand.isEnabled) {
+            issues += "群协管：已设置 ${mods.size} 人统一名单，但「群管理命令」未开启，协管指令不会执行"
+        }
+
+        return issues
+    }
+
+    private fun showConfigCheckDialog(ctx: Context) {
+        val issues = checkConfig(ctx)
+        showComposeDialog(ctx) {
+            AlertDialogContent(
+                title = { Text("配置体检") },
+                text = {
+                    DefaultColumn(scrollable = true) {
+                        if (issues.isEmpty()) {
+                            Text("没有发现「勾了群却不会生效」的配置。")
+                        } else {
+                            Text("发现 ${issues.size} 处可能导致不生效的配置：")
+                            issues.forEachIndexed { i, text ->
+                                ListItem(
+                                    headlineContent = { Text("${i + 1}. $text") }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = { Button({ onDismiss() }) { Text("关闭") } }
+            )
+        }
     }
 
     /** 处理记录：回答「功能到底有没有在跑」 */
