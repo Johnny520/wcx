@@ -6,6 +6,10 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -17,7 +21,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.Johnny.wcx.activity.RedPacketSettingsActivity
+import com.Johnny.wcx.activity.RedPacketStatsActivity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.net.toUri
 import dev.ujhhgtg.reflekt.utils.createInstance
@@ -43,6 +53,7 @@ import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Card
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -506,148 +517,202 @@ object AutoOpenRedPackets : ClickableFeature(), WeDatabaseListenerApi.IInsertLis
     }
 
     override fun onClick(context: ComponentActivity) {
-        showComposeDialog(context) {
-            var notification by remember { mutableStateOf(packetNotif) }
-            var self by remember { mutableStateOf(packetSelf) }
-            var delayMinPrivateInput by remember { mutableStateOf(packetDelayMinPrivate) }
-            var delayMaxPrivateInput by remember { mutableStateOf(packetDelayMaxPrivate) }
-            var delayMinGroupInput by remember { mutableStateOf(packetDelayMinGroup) }
-            var delayMaxGroupInput by remember { mutableStateOf(packetDelayMaxGroup) }
-            var speedMode by remember { mutableStateOf(packetSpeedMode) }
-            var useWhitelist by remember { mutableStateOf(packetUseWhitelist) }
-            var autoReplyInput by remember { mutableStateOf(packetAutoReply) }
+        RedPacketSettingsActivity.start(context)
+    }
 
-            AlertDialogContent(
-                title = { Text("自动抢红包") },
-                text = {
-                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        ListItem(
-                            modifier = Modifier.clickable { useWhitelist = !useWhitelist },
-                            trailingContent = { Switch(checked = useWhitelist, onCheckedChange = { useWhitelist = it }) },
-                            supportingContent = { Text(if (useWhitelist) "仅对选中联系人抢红包" else "对选中联系人跳过抢红包") },
-                            headlineContent = { Text(if (useWhitelist) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
-                                val currentList = if (useWhitelist) packetWhitelist else packetBlacklist
+    /**
+     * 全屏设置页内容：配置项与原弹窗一致，分两张卡片（名单与过滤 / 抢红包行为），
+     * 底部为保存按钮。草稿模式：页面内修改只改内存，点保存才写回。
+     */
+    @Composable
+    internal fun SettingsPageContent(onBack: () -> Unit, onSaved: () -> Unit) {
+        val context = LocalContext.current
+        var notification by remember { mutableStateOf(packetNotif) }
+        var self by remember { mutableStateOf(packetSelf) }
+        var delayMinPrivateInput by remember { mutableStateOf(packetDelayMinPrivate) }
+        var delayMaxPrivateInput by remember { mutableStateOf(packetDelayMaxPrivate) }
+        var delayMinGroupInput by remember { mutableStateOf(packetDelayMinGroup) }
+        var delayMaxGroupInput by remember { mutableStateOf(packetDelayMaxGroup) }
+        var speedMode by remember { mutableStateOf(packetSpeedMode) }
+        var useWhitelist by remember { mutableStateOf(packetUseWhitelist) }
+        var autoReplyInput by remember { mutableStateOf(packetAutoReply) }
 
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = if (useWhitelist) "选择白名单" else "选择黑名单",
-                                        contacts = regularContacts,
-                                        initialSelectedWxIds = currentList,
-                                        onDismiss = onDismiss
-                                    ) { selectedIds ->
-                                        if (useWhitelist) {
-                                            packetWhitelist = selectedIds
-                                        } else {
-                                            packetBlacklist = selectedIds
-                                        }
-                                        showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
-                                        onDismiss()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                DefaultColumn(Modifier) {
+                    Text(
+                        text = "过滤规则",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable { useWhitelist = !useWhitelist },
+                        trailingContent = { Switch(checked = useWhitelist, onCheckedChange = { useWhitelist = it }) },
+                        supportingContent = { Text(if (useWhitelist) "仅对选中联系人抢红包" else "对选中联系人跳过抢红包") },
+                        headlineContent = { Text(if (useWhitelist) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                            val currentList = if (useWhitelist) packetWhitelist else packetBlacklist
+
+                            showComposeDialog(context) {
+                                ContactsSelector(
+                                    title = if (useWhitelist) "选择白名单" else "选择黑名单",
+                                    contacts = regularContacts,
+                                    initialSelectedWxIds = currentList,
+                                    onDismiss = onDismiss
+                                ) { selectedIds ->
+                                    if (useWhitelist) {
+                                        packetWhitelist = selectedIds
+                                    } else {
+                                        packetBlacklist = selectedIds
                                     }
+                                    showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
+                                    onDismiss()
                                 }
-                            },
-                            supportingContent = { Text("点击选择联系人") },
-                            headlineContent = { Text(if (useWhitelist) "配置白名单" else "配置黑名单") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                RedPacketAdvanced.showListManagerDialog(context, useWhitelist)
-                            },
-                            supportingContent = {
-                                Text("手工增删 wxid / 群 ID（含企业微信群 @im.chatroom），支持查看与删除")
-                            },
-                            headlineContent = { Text("手动管理名称列表") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                RedPacketAdvanced.showKeywordFilterDialog(context)
-                            },
-                            supportingContent = {
-                                Text("按红包祝福语关键词决定抢/不抢（默认关闭）；可切换延迟单位秒/毫秒")
-                            },
-                            headlineContent = { Text("关键词过滤与延时") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                RedPacketGroupMemberFilter.showManagerDialog(context)
-                            },
-                            supportingContent = { Text("为指定群聊按发送成员设置黑/白名单") },
-                            headlineContent = { Text("群聊指定群成员") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { notification = !notification },
-                            trailingContent = { Switch(checked = notification, onCheckedChange = { notification = it }) },
-                            supportingContent = { Text("使用 Toast 显示抢到的金额") },
-                            headlineContent = { Text("抢到后通知") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { self = !self },
-                            trailingContent = { Switch(checked = self, onCheckedChange = { self = it }) },
-                            supportingContent = { Text("默认情况下不抢自己发出的红包；即使开启也不会自动回复、不计入金额统计") },
-                            headlineContent = { Text("抢自己的红包") },
-                        )
-                        TextField(
-                            value = delayMinPrivateInput,
-                            onValueChange = { delayMinPrivateInput = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("私聊最小延迟 (毫秒)") },
-                            supportingText = { Text("私聊抢红包随机延迟下限, 内置最小保护 ${MIN_DELAY_MS}ms") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                        TextField(
-                            value = delayMaxPrivateInput,
-                            onValueChange = { delayMaxPrivateInput = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("私聊最大延迟 (毫秒)") },
-                            supportingText = { Text("私聊抢红包随机延迟上限, 实际在 [最小, 最大] 区间随机") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                        TextField(
-                            value = delayMinGroupInput,
-                            onValueChange = { delayMinGroupInput = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("群聊最小延迟 (毫秒)") },
-                            supportingText = { Text("群聊抢红包随机延迟下限, 内置最小保护 ${MIN_DELAY_MS}ms") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                        TextField(
-                            value = delayMaxGroupInput,
-                            onValueChange = { delayMaxGroupInput = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("群聊最大延迟 (毫秒)") },
-                            supportingText = { Text("群聊抢红包随机延迟上限, 实际在 [最小, 最大] 区间随机") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { speedMode = !speedMode },
-                            trailingContent = { Switch(checked = speedMode, onCheckedChange = { speedMode = it }) },
-                            supportingContent = {
-                                Text(
-                                    "极速模式会跳过随机延迟, 仅使用内置最小延迟 ${MIN_DELAY_MS}ms\n" +
+                            }
+                        },
+                        supportingContent = { Text("点击选择联系人") },
+                        headlineContent = { Text(if (useWhitelist) "配置白名单" else "配置黑名单") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            RedPacketAdvanced.showListManagerDialog(context, useWhitelist)
+                        },
+                        supportingContent = {
+                            Text("手工增删 wxid / 群 ID（含企业微信群 @im.chatroom），支持查看与删除")
+                        },
+                        headlineContent = { Text("手动管理名称列表") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            RedPacketAdvanced.showKeywordFilterDialog(context)
+                        },
+                        supportingContent = {
+                            Text("按红包祝福语关键词决定抢/不抢（默认关闭）；可切换延迟单位秒/毫秒")
+                        },
+                        headlineContent = { Text("关键词过滤与延时") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            RedPacketGroupMemberFilter.showManagerDialog(context)
+                        },
+                        supportingContent = { Text("为指定群聊按发送成员设置黑/白名单") },
+                        headlineContent = { Text("群聊指定群成员") },
+                    )
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                DefaultColumn(Modifier) {
+                    Text(
+                        text = "抢红包行为",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable { notification = !notification },
+                        trailingContent = { Switch(checked = notification, onCheckedChange = { notification = it }) },
+                        supportingContent = { Text("使用 Toast 显示抢到的金额") },
+                        headlineContent = { Text("抢到后通知") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable { self = !self },
+                        trailingContent = { Switch(checked = self, onCheckedChange = { self = it }) },
+                        supportingContent = { Text("默认情况下不抢自己发出的红包；即使开启也不会自动回复、不计入金额统计") },
+                        headlineContent = { Text("抢自己的红包") },
+                    )
+                    TextField(
+                        value = delayMinPrivateInput,
+                        onValueChange = { delayMinPrivateInput = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("私聊最小延迟 (毫秒)") },
+                        supportingText = { Text("私聊抢红包随机延迟下限, 内置最小保护 ${MIN_DELAY_MS}ms") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    TextField(
+                        value = delayMaxPrivateInput,
+                        onValueChange = { delayMaxPrivateInput = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("私聊最大延迟 (毫秒)") },
+                        supportingText = { Text("私聊抢红包随机延迟上限, 实际在 [最小, 最大] 区间随机") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    TextField(
+                        value = delayMinGroupInput,
+                        onValueChange = { delayMinGroupInput = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("群聊最小延迟 (毫秒)") },
+                        supportingText = { Text("群聊抢红包随机延迟下限, 内置最小保护 ${MIN_DELAY_MS}ms") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    TextField(
+                        value = delayMaxGroupInput,
+                        onValueChange = { delayMaxGroupInput = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("群聊最大延迟 (毫秒)") },
+                        supportingText = { Text("群聊抢红包随机延迟上限, 实际在 [最小, 最大] 区间随机") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable { speedMode = !speedMode },
+                        trailingContent = { Switch(checked = speedMode, onCheckedChange = { speedMode = it }) },
+                        supportingContent = {
+                            Text(
+                                "极速模式会跳过随机延迟, 仅使用内置最小延迟 ${MIN_DELAY_MS}ms\n" +
                                     "⚠ 极速模式会提升账号行为异常特征, 存在微信支付限制、账号封禁风险, 请谨慎使用"
+                            )
+                        },
+                        headlineContent = { Text("极速模式 (危险)") },
+                    )
+                    TextField(
+                        value = autoReplyInput,
+                        onValueChange = { autoReplyInput = it.trim() },
+                        label = { Text("抢到后自动回复 (留空禁用，可用 \$amount / \$sender / \$chat)") },
+                        supportingText = { Text("成功抢到红包后向来源对话发送自定义消息\n(使用占位符 \$amount 表示金额)") },
+                        singleLine = true,
+                    )
+                    val sendDiag = remember { WeMessageApi.sendTextDiagnostics() }
+                    ListItem(
+                        supportingContent = { Text(sendDiag) },
+                        headlineContent = { Text("发送组件状态（自动回复依赖）") },
+                    )
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                DefaultColumn(Modifier) {
+                    Text(
+                        text = "更多",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(context, RedPacketStatsActivity::class.java)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
-                            },
-                            headlineContent = { Text("极速模式 (危险)") },
-                        )
-                        TextField(
-                            value = autoReplyInput,
-                            onValueChange = { autoReplyInput = it.trim() },
-                            label = { Text("抢到后自动回复 (留空禁用，可用 \$amount / \$sender / \$chat)") },
-                            supportingText = { Text("成功抢到红包后向来源对话发送自定义消息\n(使用占位符 \$amount 表示金额)") },
-                            singleLine = true,
-                        )
-                        val sendDiag = remember { WeMessageApi.sendTextDiagnostics() }
-                        ListItem(
-                            supportingContent = { Text(sendDiag) },
-                            headlineContent = { Text("发送组件状态（自动回复依赖）") },
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(onClick = {
+                            }
+                        },
+                        supportingContent = { Text("查看本机抢到的红包金额与数量") },
+                        headlineContent = { Text("抢红包金额统计") },
+                    )
+                }
+            }
+            // 底部：返回（不保存）| 保存设置
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TextButton(onClick = onBack) { Text("返回") }
+                Button(
+                    onClick = {
                         packetNotif = notification
                         packetSelf = self
                         packetDelayMinPrivate = delayMinPrivateInput.ifBlank { "200" }
@@ -657,11 +722,12 @@ object AutoOpenRedPackets : ClickableFeature(), WeDatabaseListenerApi.IInsertLis
                         packetSpeedMode = speedMode
                         packetUseWhitelist = useWhitelist
                         packetAutoReply = autoReplyInput
-                        onDismiss()
-                    }) { Text("确定") }
-                },
-                dismissButton = { TextButton(onDismiss) { Text("取消") } }
-            )
+                        showToast("自动抢红包设置已保存")
+                        onSaved()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("保存设置") }
+            }
         }
     }
 
