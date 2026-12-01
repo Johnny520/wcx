@@ -343,7 +343,7 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var keywordsState by remember { mutableStateOf(keywordsRaw) }
-            var recallState by remember { mutableStateOf(recallMessage) }
+            var recallState by remember { mutableStateOf(localDeleteMessage) }
             var notifyState by remember { mutableStateOf(notifyOnKick) }
             var skipAdminState by remember { mutableStateOf(skipAdminSender) }
             var rateState by remember { mutableStateOf(rateLimitPerMinute.toString()) }
