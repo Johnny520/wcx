@@ -11134,6 +11134,21 @@ internal fun RedPacketMiuixPage(
         else -> RedPacketRoute.Main
     }
 
+    // 子路由（模板/绑定/选择器）注册内部返回处理：手势返回先回上一级，
+    // 不会直接关掉整个浮层。
+    val innerRouteBack: (() -> Unit)? = when {
+        templateEditor != null -> ({ templateEditor = null })
+        bindingEditor != null -> ({ bindingEditor = null })
+        bindingPicker != null -> ({ bindingPicker = null })
+        picker != null -> ({ picker = null })
+        optionPicker != null -> ({ optionPicker = null })
+        editingReplyStepsForGroup != null -> ({ editingReplyStepsForGroup = null })
+        showTemplateManager -> ({ showTemplateManager = false })
+        showListManager -> ({ showListManager = false })
+        else -> null
+    }
+    RegisterSettingsBackHandler(innerRouteBack)
+
     SettingsRouteTransition(
         targetState = route,
         label = "RedPacketRouteTransition",
