@@ -23,6 +23,7 @@ import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.api.ui.WeContactPrefsScreenApi
 import com.Johnny.wcx.features.core.ClickableFeature
+import com.Johnny.wcx.features.items.chat.GroupMemberBlock
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
