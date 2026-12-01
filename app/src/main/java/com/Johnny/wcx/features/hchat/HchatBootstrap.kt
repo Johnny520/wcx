@@ -12,6 +12,7 @@ import h.Hchat.hooks.core.Feature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.api.core.WechatApiFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
+import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
@@ -109,6 +110,10 @@ object HchatBootstrap {
                             ScriptPluginFeature(),
                             GroupLeaveMonitorFeature(),
                             GroupRenameMonitorFeature(),
+                            // 自动抢红包（模板引擎）：设置页即 h/Hchat 的 RedPacketMiuixPage
+                            //（多模板/按群绑定/关键词/避让时段/通知/祝福/自动回复），
+                            // 引擎开关由模板页「自动抢红包」控制（hb_auto_enable，默认关）。
+                            AutoRedPacketFeature(),
                         )
                         val initialized = ArrayList<Feature>(features.size)
                         for (feature in features) {
