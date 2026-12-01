@@ -128,11 +128,10 @@ object RedPacketStatsManager {
             val failedToday = db.dao().failedSince(dayStartMillis(now))
             val week = db.dao().sinceStats(weekStartMillis(now))
             Summary(
-                    totalCount = total.count,
-                    totalAmount = total.total,
-                    failedTotal = failedTotal,
-                    failedToday = failedToday,
+                totalCount = total.count,
                 totalAmount = total.total,
+                failedTotal = failedTotal,
+                failedToday = failedToday,
                 todayCount = today.count,
                 todayAmount = today.total,
                 weekAmount = week.total,
