@@ -43,6 +43,7 @@ object RedPacketStatsManager {
     /**
      * 抢到红包成功后写入一条记录（非阻塞，内部切 IO 线程）。
      * [money] 为元；金额 <= 0 或异常直接跳过，不入库。
+     * [redPacketId] 为微信的 sendId：同一红包的重复回调会被唯一索引挡掉，不会重复计金额。
      */
     fun addSuccessRecord(
         senderName: String?,
@@ -50,24 +51,57 @@ object RedPacketStatsManager {
         money: Double,
         msgType: String,
         timestamp: Long,
+        redPacketId: String? = null,
     ) {
         if (money <= 0) return
+        insertRecord(
+            RedPacketRecordEntity(
+                timestamp = timestamp,
+                senderName = senderName.orEmpty(),
+                chatName = chatName.orEmpty(),
+                money = money,
+                msgType = msgType,
+                redPacketId = redPacketId?.takeIf { it.isNotBlank() },
+                success = true,
+            )
+        )
+    }
 
+    /**
+     * 未抢到 / 接口失败：写一条 money=0 的失败记录，统计页能看到「错过多少」。
+     * [reason] 写进 msgType 列（如「未抢到（被别人先抢）」）。
+     */
+    fun addMissedRecord(
+        senderName: String?,
+        chatName: String?,
+        reason: String,
+        redPacketId: String? = null,
+    ) {
+        insertRecord(
+            RedPacketRecordEntity(
+                timestamp = System.currentTimeMillis(),
+                senderName = senderName.orEmpty(),
+                chatName = chatName.orEmpty(),
+                money = 0.0,
+                msgType = reason.take(40),
+                redPacketId = redPacketId?.takeIf { it.isNotBlank() },
+                success = false,
+            )
+        )
+    }
+
+    private fun insertRecord(entity: RedPacketRecordEntity) {
         val db = runCatching { RedPacketStatsDatabase.get(HostInfo.application) }
             .onFailure { WeLogger.e(TAG, "failed to open stats database", it) }
             .getOrNull() ?: return
 
         ioScope.launch {
             runCatching {
-                db.dao().insert(
-                    RedPacketRecordEntity(
-                        timestamp = timestamp,
-                        senderName = senderName.orEmpty(),
-                        chatName = chatName.orEmpty(),
-                        money = money,
-                        msgType = msgType,
-                    )
-                )
+                val rowId = db.dao().insert(entity)
+                if (rowId == -1L) {
+                    // 唯一索引命中：同一红包的重复回调，忽略即可
+                    WeLogger.i(TAG, "duplicate red packet callback ignored: ${entity.redPacketId}")
+                }
             }.onFailure { WeLogger.e(TAG, "failed to insert red packet record", it) }
         }
     }
@@ -80,6 +114,8 @@ object RedPacketStatsManager {
         val todayAmount: Double = 0.0,
         val weekAmount: Double = 0.0,
         val avgAmount: Double = 0.0,
+        val failedTotal: Long = 0L,
+        val failedToday: Long = 0L,
     )
 
     suspend fun loadSummary(): Summary = withContext(Dispatchers.IO) {
@@ -88,9 +124,14 @@ object RedPacketStatsManager {
             val db = RedPacketStatsDatabase.get(HostInfo.application)
             val total = db.dao().totalStats()
             val today = db.dao().sinceStats(dayStartMillis(now))
+            val failedTotal = db.dao().failedTotal()
+            val failedToday = db.dao().failedSince(dayStartMillis(now))
             val week = db.dao().sinceStats(weekStartMillis(now))
             Summary(
-                totalCount = total.count,
+                    totalCount = total.count,
+                    totalAmount = total.total,
+                    failedTotal = failedTotal,
+                    failedToday = failedToday,
                 totalAmount = total.total,
                 todayCount = today.count,
                 todayAmount = today.total,

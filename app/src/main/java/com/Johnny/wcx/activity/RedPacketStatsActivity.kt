@@ -124,6 +124,7 @@ private fun SummaryCard(summary: RedPacketStatsManager.Summary) {
             StatItem("今日数量", "${summary.todayCount} 笔")
             StatItem("本周总额", formatMoney(summary.weekAmount))
             StatItem("单个平均", formatMoney(summary.avgAmount))
+            StatItem("未抢到", "${summary.failedToday} 今日 / ${summary.failedTotal} 累计")
         }
     }
 }

@@ -203,15 +203,33 @@ object AutoOpenRedPackets : ClickableFeature(), WeDatabaseListenerApi.IInsertLis
             retryCountMap.remove(sendId)
             processedSendIds.remove(sendId)
 
+            val statsChatName = runCatching { WeDatabaseApi.getDisplayName(info.talker) }.getOrDefault("")
+
             val retCode = json.optInt("retcode", -1)
             if (retCode != 0) {
                 WeLogger.w(TAG, "failed to grab packet (retcode=$retCode, sendId=$sendId)")
+                if (RedPacketStatsManager.isEnabled() && !info.isSelfSender) {
+                    RedPacketStatsManager.addMissedRecord(
+                        senderName = info.nickName,
+                        chatName = statsChatName,
+                        reason = "接口失败(retcode=$retCode)",
+                        redPacketId = sendId,
+                    )
+                }
                 return@hookAfter
             }
 
             val receiveStatus = json.optInt("receiveStatus", -1)
             if (receiveStatus != 2) {
                 WeLogger.w(TAG, "missed the packet (recvStatus=$receiveStatus, sendId=$sendId)")
+                if (RedPacketStatsManager.isEnabled() && !info.isSelfSender) {
+                    RedPacketStatsManager.addMissedRecord(
+                        senderName = info.nickName,
+                        chatName = statsChatName,
+                        reason = "未抢到（被别人先抢）",
+                        redPacketId = sendId,
+                    )
+                }
                 return@hookAfter
             }
 
@@ -222,13 +240,15 @@ object AutoOpenRedPackets : ClickableFeature(), WeDatabaseListenerApi.IInsertLis
 
             // 抢红包金额统计：开关开启才写入（关闭时不执行任何读写）；
             // 金额<=0/解析异常已在上方短路；任一异常仅记日志，绝不影响抢红包核心流程。
+            // redPacketId=sendId：同一红包的重复回调由唯一索引挡掉，金额不会虚高。
             if (RedPacketStatsManager.isEnabled() && !info.isSelfSender) {
                 RedPacketStatsManager.addSuccessRecord(
                     senderName = info.nickName,
-                    chatName = runCatching { WeDatabaseApi.getDisplayName(info.talker) }.getOrDefault(""),
+                    chatName = statsChatName,
                     money = displayAmount,
                     msgType = redPacketTypeLabel(info.msgType),
                     timestamp = System.currentTimeMillis(),
+                    redPacketId = sendId,
                 )
             }
 

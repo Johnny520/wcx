@@ -14,7 +14,9 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [RedPacketRecordEntity::class],
-    version = 1,
+    // v2：新增 redPacketId（幂等去重）与 success（失败统计）字段。
+    // 配置了 fallbackToDestructiveMigration，旧库会重建，统计历史从零开始。
+    version = 2,
     exportSchema = false,
 )
 abstract class RedPacketStatsDatabase : RoomDatabase() {
