@@ -1066,14 +1066,7 @@ object MiuixSettingsPage {
             detailBackStack.add(SettingsNavKey(page))
         }
         fun popDetail() {
-            if (detailBackStack.size > 1) {
-                detailBackStack.removeLastOrNull()
-            } else {
-                // 通过 showFeature / showScriptPluginMarket 等入口直接打开详情页时，
-                // 初始栈只有这一层：按返回应该关闭整个浮层，而不是「消费事件但什么都不做」，
-                // 那会导致点返回和侧滑都退不出去。
-                closePage()
-            }
+            if (detailBackStack.size > 1) detailBackStack.removeLastOrNull()
         }
         val readmeDialogPlugin = mutableStateOf<ScriptPluginRuntime.ScriptPlugin?>(null)
         val configVersion = mutableStateOf(0)
@@ -1122,13 +1115,16 @@ object MiuixSettingsPage {
         fun handleBack() {
             if (consumingBack) return
             consumingBack = true
-            val selected = currentDetail()
             if (settingsBackHandlers.handle()) {
                 // The current nested settings route owns this back event.
-            } else if (selected == null) {
-                closePage()
-            } else {
+            } else if (detailBackStack.size > 1) {
                 popDetail()
+            } else {
+                // 栈只剩一层：包括初始就是详情页的情况（showFeature / showScriptPluginMarket /
+                // Agent / Manager 等入口）。之前这里只判断「栈顶是否为 null」，
+                // 直接打开详情页时栈顶非 null，会走进 popDetail 却什么都不做，
+                // 表现就是点返回和侧滑都退不出去。
+                closePage()
             }
             page.post { consumingBack = false }
         }
