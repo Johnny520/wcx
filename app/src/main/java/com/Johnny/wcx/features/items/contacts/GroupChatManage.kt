@@ -173,6 +173,8 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                         FeatureStateRow("群签到", GroupCheckIn.isEnabled)
                         FeatureStateRow("群管理命令", GroupAdminCommand.isEnabled)
 
+                        ActionRow("查看处理记录") { showActionLogDialog(context) }
+
                         SectionTitle("批量应用到所有群")
                         ActionRow("进退群提醒：全部开启") {
                             enableNoticeAll(context)
@@ -489,6 +491,42 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             headlineContent = { Text(title) },
             trailingContent = { Switch(checked = checked, onCheckedChange = null) }
         )
+    }
+
+    /** 处理记录：回答「功能到底有没有在跑」 */
+    private fun showActionLogDialog(ctx: Context) {
+        showComposeDialog(ctx) {
+            val list = remember { GroupActionLog.recent(100) }
+            AlertDialogContent(
+                title = { Text("群管理处理记录") },
+                text = {
+                    DefaultColumn(scrollable = true) {
+                        if (list.isEmpty()) {
+                            Text("暂无记录。处置动作（本地屏蔽 / 移出）触发后会出现在这里。")
+                        } else {
+                            list.forEach { e ->
+                                ListItem(
+                                    headlineContent = {
+                                        Text("${e.timeText}  ${e.groupName.ifBlank { e.groupId }}")
+                                    },
+                                    supportingContent = {
+                                        Text("${e.memberName} · ${e.action} · ${e.result}")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = { Button({ onDismiss() }) { Text("关闭") } },
+                dismissButton = {
+                    TextButton({
+                        runCatching { GroupActionLog.clear() }
+                        showToast(ctx, "已清空")
+                        onDismiss()
+                    }) { Text("清空") }
+                }
+            )
+        }
     }
 
     @Composable

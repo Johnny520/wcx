@@ -138,6 +138,10 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                     return@launch
                 }
                 val result = GroupMemberOps.kickAndVerify(talker, member.wxId)
+                val groupName = withContext(Dispatchers.IO) {
+                    runCatching { WeDatabaseApi.getDisplayName(talker) }.getOrDefault("")
+                }
+                GroupActionLog.record(talker, groupName, member.displayName, "进群自动移出", result.message)
                 WeLogger.i(TAG, "kick ${member.wxId} from $talker -> ${result.message}")
                 if (notifyEnabled()) {
                     withContext(Dispatchers.IO) {

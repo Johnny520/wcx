@@ -243,8 +243,13 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                     GroupMemberOps.kickAndVerify(talker, sender).message
                 }
                 if (addToBlacklist()) blacklistAdd(sender)
+                val memberName = displayName(talker, sender)
+                val groupName = withContext(Dispatchers.IO) {
+                    runCatching { WeDatabaseApi.getDisplayName(talker) }.getOrDefault("")
+                }
+                GroupActionLog.record(talker, groupName, memberName, typeLabel, outcome)
                 withContext(Dispatchers.IO) {
-                    WeMessageApi.sendText(talker, "〔群规处理〕${displayName(talker, sender)} 因$typeLabel $outcome")
+                    WeMessageApi.sendText(talker, "〔群规处理〕$memberName 因$typeLabel $outcome")
                 }
                 resetWarn(talker, sender)
                 WeLogger.i(TAG, "handled mode=$mode type=$category sender=$sender group=$talker")

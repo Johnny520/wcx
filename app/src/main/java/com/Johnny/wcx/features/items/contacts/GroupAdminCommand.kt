@@ -135,6 +135,11 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                 if (member.wxId == selfWxId()) return reply(groupId, "不能对自己执行")
                 // delMember 只是把请求发出去，必须回查群成员才能确认结果
                 val result = GroupMemberOps.kickAndVerify(groupId, member.wxId)
+                val groupName = withContext(Dispatchers.IO) {
+                    runCatching { com.Johnny.wcx.features.api.core.WeDatabaseApi.getDisplayName(groupId) }
+                        .getOrDefault("")
+                }
+                GroupActionLog.record(groupId, groupName, member.nickname, "指令移出", result.message)
                 reply(groupId, "${member.nickname}：${result.message}")
                 WeLogger.i(TAG, "kick ${member.wxId} from $groupId -> ${result.message}")
             }
