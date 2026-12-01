@@ -128,6 +128,11 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             val closeRoot: () -> Unit = onDismiss
             var allGroups by remember { mutableStateOf<List<String>>(emptyList()) }
             var noticeOn by remember { mutableStateOf(noticeEnabled(context)) }
+            var kickOnState by remember { mutableStateOf(KeywordKickMember.isEnabled) }
+            var autoKickOnState by remember { mutableStateOf(GroupAutoKick.isEnabled) }
+            var adKickOnState by remember { mutableStateOf(GroupAdKick.isEnabled) }
+            var checkInOnState by remember { mutableStateOf(GroupCheckIn.isEnabled) }
+            var cmdOnState by remember { mutableStateOf(GroupAdminCommand.isEnabled) }
             var reminderGroups by remember { mutableStateOf(noticeGroups(context)) }
             var kickGroups by remember { mutableStateOf(kickSet()) }
             var autoKickGroups by remember { mutableStateOf(autoKickSet()) }
@@ -160,19 +165,48 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
 
-                        SectionTitle("功能开关（没开的功能，勾了群也不会生效）")
-                        FeatureStateRow("进退群提醒", noticeOn)
-                        FeatureStateRow("关键词踢人", KeywordKickMember.isEnabled)
-                        FeatureStateRow("进群自动移出", GroupAutoKick.isEnabled)
+                        SectionTitle("功能开关（没开的功能，勾了群也不会生效；点一下可直接开启）")
+                        FeatureStateRow("进退群提醒", noticeOn) {
+                            enableNoticeAll(context)
+                            noticeOn = true
+                            reminderGroups = allGroups.toSet()
+                        }
+                        FeatureStateRow("关键词踢人", kickOnState) {
+                            runCatching { KeywordKickMember.applyToggle(true) }.onFailure {
+                                WeLogger.e(TAG, "enable KeywordKickMember failed", it)
+                            }
+                            kickOnState = KeywordKickMember.isEnabled
+                        }
+                        FeatureStateRow("进群自动移出", autoKickOnState) {
+                            runCatching { GroupAutoKick.applyToggle(true) }.onFailure {
+                                WeLogger.e(TAG, "enable GroupAutoKick failed", it)
+                            }
+                            autoKickOnState = GroupAutoKick.isEnabled
+                        }
                         FeatureStateRow(
                             "群广告清理",
-                            GroupAdKick.isEnabled,
-                            if (GroupAdKick.isEnabled && !GroupMemberBlock.isEnabled) {
+                            adKickOnState,
+                            if (adKickOnState && !GroupMemberBlock.isEnabled) {
                                 "依赖「群内屏蔽指定成员」未开启，本地屏蔽不生效"
                             } else null
-                        )
-                        FeatureStateRow("群签到", GroupCheckIn.isEnabled)
-                        FeatureStateRow("群管理命令", GroupAdminCommand.isEnabled)
+                        ) {
+                            runCatching { GroupAdKick.applyToggle(true) }.onFailure {
+                                WeLogger.e(TAG, "enable GroupAdKick failed", it)
+                            }
+                            adKickOnState = GroupAdKick.isEnabled
+                        }
+                        FeatureStateRow("群签到", checkInOnState) {
+                            runCatching { GroupCheckIn.applyToggle(true) }.onFailure {
+                                WeLogger.e(TAG, "enable GroupCheckIn failed", it)
+                            }
+                            checkInOnState = GroupCheckIn.isEnabled
+                        }
+                        FeatureStateRow("群管理命令", cmdOnState) {
+                            runCatching { GroupAdminCommand.applyToggle(true) }.onFailure {
+                                WeLogger.e(TAG, "enable GroupAdminCommand failed", it)
+                            }
+                            cmdOnState = GroupAdminCommand.isEnabled
+                        }
 
                         ActionRow("查看处理记录") { showActionLogDialog(context) }
 
@@ -531,11 +565,22 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
     }
 
     @Composable
-    private fun FeatureStateRow(title: String, on: Boolean, warning: String? = null) {
+    private fun FeatureStateRow(
+        title: String,
+        on: Boolean,
+        warning: String? = null,
+        onEnable: (() -> Unit)? = null
+    ) {
+        val text: String? = when {
+            warning != null -> warning
+            !on && onEnable != null -> "未开启，点击开启"
+            else -> null
+        }
         ListItem(
+            modifier = if (!on && onEnable != null) Modifier.clickable { onEnable() } else Modifier,
             headlineContent = { Text(title) },
-            supportingContent = if (warning != null) {
-                { Text(warning) }
+            supportingContent = if (text != null) {
+                { Text(text) }
             } else null,
             trailingContent = {
                 Text(if (on) "已开启" else "未开启")

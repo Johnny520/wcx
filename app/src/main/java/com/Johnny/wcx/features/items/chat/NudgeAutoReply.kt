@@ -115,14 +115,21 @@ object NudgeAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
         }
     }
 
-    /** 判断是不是「别人拍我」 */
+    /**
+     * 判断是不是「别人拍我」。
+     *
+     * 微信的系统消息有几种写法：
+     * - 私聊/群聊：`"张三" 拍了拍我`
+     * - 带后缀：`"张三" 拍了拍我的肩膀`
+     * - 自己拍别人：`我拍了拍"李四"`（不能用 contains("拍了拍") 直接放行）
+     * - 自己拍自己：`"我" 拍了拍自己`
+     * - 群里别人互拍：`"张三" 拍了拍 "李四"`（不能误判）
+     */
     private fun isNudgeToMe(content: String): Boolean {
         if (!content.contains("拍了拍")) return false
-        // 自己拍别人：「我拍了拍"李四"」，不含「拍了拍我」
-        if (!content.contains("拍了拍我")) return false
-        // 自己拍自己会被微信记为「"我" 拍了拍自己」，这里一并排除
+        if (content.contains("我拍了拍")) return false
         if (content.contains("拍了拍自己")) return false
-        return true
+        return content.contains("拍了拍我") || content.contains("拍了拍我的")
     }
 
     private fun replyText(): String =
