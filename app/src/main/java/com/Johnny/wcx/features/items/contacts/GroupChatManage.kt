@@ -159,6 +159,20 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
 
+                        SectionTitle("功能开关（没开的功能，勾了群也不会生效）")
+                        FeatureStateRow("进退群提醒", noticeOn)
+                        FeatureStateRow("关键词踢人", KeywordKickMember.isEnabled)
+                        FeatureStateRow("进群自动移出", GroupAutoKick.isEnabled)
+                        FeatureStateRow(
+                            "群广告清理",
+                            GroupAdKick.isEnabled,
+                            if (GroupAdKick.isEnabled && !GroupMemberBlock.isEnabled) {
+                                "依赖「群内屏蔽指定成员」未开启，本地屏蔽不生效"
+                            } else null
+                        )
+                        FeatureStateRow("群签到", GroupCheckIn.isEnabled)
+                        FeatureStateRow("群管理命令", GroupAdminCommand.isEnabled)
+
                         SectionTitle("批量应用到所有群")
                         ActionRow("进退群提醒：全部开启") {
                             enableNoticeAll(context)
@@ -474,6 +488,19 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             modifier = Modifier.clickable { onChange(!checked) },
             headlineContent = { Text(title) },
             trailingContent = { Switch(checked = checked, onCheckedChange = null) }
+        )
+    }
+
+    @Composable
+    private fun FeatureStateRow(title: String, on: Boolean, warning: String? = null) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = if (warning != null) {
+                { Text(warning) }
+            } else null,
+            trailingContent = {
+                Text(if (on) "已开启" else "未开启")
+            }
         )
     }
 
