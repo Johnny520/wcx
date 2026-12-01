@@ -30,13 +30,23 @@ import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
+import h.Hchat.hooks.api.WeChatApis
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 发送卡片消息。
  *
  * 两种用法：
  * 1. 点一下弹表单，只填「标题 / 描述 / 图片网址」（跳转网址可选，留空就跳图片地址），
- *    自动拼成微信 appmsg(type=5) 卡片并直接发到当前聊天；
+ *    先把图片下载成字节，再走微信官方的「分享网页」接口发出。微信会自己把缩略图上传到
+ *    自己的图片服务器，所以接收方的手机也能正常显示图；
+ *    （早前是手拼 appmsg XML 直接塞外链缩略图，发送方本地能加载出来、接收方加载不到，
+ *     对方手机上只会显示一张默认占位图）
  * 2. 兼容老用法：输入框里已经是一段完整 `<msg><appmsg>…</appmsg></msg>` 时，
  *    直接发送它，不弹表单。
  *
@@ -107,41 +117,70 @@ object SendCardMessage : SwitchFeature() {
             CardComposer(
                 onCancel = { onDismiss() },
                 onSend = { title, desc, thumb, link ->
-                    val xml = buildCardXml(title, desc, thumb, link)
+                    val target = link.ifBlank { thumb }
                     WeLogger.i(TAG, "发送卡片消息 -> $talker")
-                    val ok = runCatching { WeMessageApi.sendXmlAppMsg(talker, xml) }.getOrDefault(false)
-                    if (ok) {
-                        showToast(context, "卡片消息已发送")
-                        runCatching { chatFooter.lastText = "" }
-                        onDismiss()
-                    } else {
-                        showToast(context, "发送失败：卡片消息接口不可用（可在「脚本功能诊断 → 发送文本 API」查看）")
+                    showToast(context, "正在获取图片并发送…")
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val result = runCatching {
+                            val bytes = downloadThumb(thumb)
+                                ?: return@runCatching "图片获取失败：$thumb\n请确认链接能直接打开一张图片（jpg/png），且没有防盗链"
+                            val ok = WeChatApis.media()
+                                ?.shareWebpage(talker, title, desc, target, bytes, "") == true
+                            if (ok) "卡片消息已发送" else "发送失败：微信分享接口不可用（可在「模块自检」查看微信 API 状态）"
+                        }.getOrElse { "发送异常：${it.message ?: "未知错误"}" }
+                        withContext(Dispatchers.Main) {
+                            showToast(context, result)
+                            if (result == "卡片消息已发送") {
+                                runCatching { chatFooter.lastText = "" }
+                                onDismiss()
+                            }
+                        }
                     }
                 }
             )
         }
     }
 
-    /** 拼出微信卡片消息 XML（type=5 = 网页卡片）。跳转网址留空时用图片地址兜底。 */
-    private fun buildCardXml(title: String, desc: String, thumbUrl: String, link: String): String {
-        val target = link.ifBlank { thumbUrl }
-        return buildString {
-            append("<msg><appmsg>")
-            append("<title>").append(escapeXml(title)).append("</title>")
-            append("<des>").append(escapeXml(desc)).append("</des>")
-            append("<type>5</type>")
-            append("<url>").append(escapeXml(target)).append("</url>")
-            append("<thumburl>").append(escapeXml(thumbUrl)).append("</thumburl>")
-            append("</appmsg></msg>")
-        }
+    /**
+     * 把用户填的图片网址拉成字节。微信的分享接口收到字节后会自己上传到图片服务器，
+     * 接收方因此才能看到图；直接塞外链地址对方加载不到。
+     */
+    private fun downloadThumb(url: String): ByteArray? {
+        if (url.isBlank()) return null
+        return runCatching {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = 8000
+            connection.readTimeout = 15000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0"
+            )
+            try {
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    null
+                } else {
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    if (bytes.size in 4..(2 * 1024 * 1024) && looksLikeImage(bytes)) bytes else null
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
     }
 
-    private fun escapeXml(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
+    /** 只认常见图片格式的文件头，避免把网页错误页当图片发出去。 */
+    private fun looksLikeImage(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val isJpeg = bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        val isPng = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        val isGif = bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte()
+        val isWebp = bytes.size > 11 &&
+            bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte() &&
+            bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() && bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte()
+        return isJpeg || isPng || isGif || isWebp
+    }
 
     @Composable
     private fun CardComposer(
@@ -159,7 +198,7 @@ object SendCardMessage : SwitchFeature() {
             text = {
                 Column(Modifier.fillMaxWidth()) {
                     Text(
-                        "填标题、描述、图片网址就能发；跳转网址不填时默认跳到图片地址。",
+                        "填标题、描述、图片网址就能发；图片会先下载再交给微信上传，对方手机也能看到。跳转网址不填时默认跳到图片地址。",
                         fontSize = 12.sp,
                         color = WxPalette.textSecondary()
                     )
