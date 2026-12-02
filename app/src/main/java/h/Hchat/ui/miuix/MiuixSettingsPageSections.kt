@@ -11428,6 +11428,7 @@ internal fun RedPacketMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
+            item { StatsCard(sp) }
             item { SmallTitle(text = "核心功能") }
             item {
                 SettingsCard {
@@ -11770,7 +11771,6 @@ internal fun RedPacketMiuixPage(
                     SwitchRow(sp, RedPacketSettings.KEY_FAKE_PACKET_RECEIVE_ENABLE, "领取假红包", "收到异常群 ID 红包时尝试修正", false)
                 }
             }
-            item { StatsCard(sp) }
         }
     }
         }
