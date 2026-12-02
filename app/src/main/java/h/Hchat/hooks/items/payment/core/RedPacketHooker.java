@@ -333,10 +333,10 @@ public class RedPacketHooker {
         if (TextUtils.isEmpty(my)) my = getLoginWxid();
         RedPacketEffectiveRule rule = resolveRule(sender, talker, nativeUrl);
         String result = filter.getRejectReason(sender, talker, content, exclusiveRecvUser, my, rule);
-        if (rule.keywordMode != 0 || result != null) {
+        if (rule.getKeywordMode() != 0 || result != null) {
             logx("判定: " + (result == null ? "放行" : result)
-                    + " kwMode=" + rule.keywordMode
-                    + " kw=[" + rule.keywords + "]"
+                    + " kwMode=" + rule.getKeywordMode()
+                    + " kw=[" + rule.getKeywords() + "]"
                     + " text=[" + RedPacketParser.redPacketKeywordText(content) + "]"
                     + " rule=" + rule.getSourceName());
         }
