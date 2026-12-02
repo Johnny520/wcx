@@ -148,6 +148,77 @@ object RedPacketStatsManager {
             .getOrDefault(emptyList())
     }
 
+    /** 某一年内某个月的汇总（与微信账单的「按月」视图一致）。 */
+    data class MonthStat(
+        val month: Int,
+        val count: Long,
+        val total: Double,
+    )
+
+    /**
+     * 统计页的年份报表：可看「全部」或指定某一年（2025/2026/2027…）。
+     * 指定年份时额外给出按月汇总，方便像微信账单那样按年、按月回看。
+     */
+    data class YearReport(
+        val years: List<Int> = emptyList(),
+        val selectedYear: Int? = null,
+        val totalCount: Long = 0L,
+        val totalAmount: Double = 0.0,
+        val avgAmount: Double = 0.0,
+        val failedCount: Long = 0L,
+        val months: List<MonthStat> = emptyList(),
+        val records: List<RedPacketRecordEntity> = emptyList(),
+    )
+
+    /**
+     * 按年份（或全部）汇总。selectedYear = null 表示全部年份。
+     * 红包记录量级很小（几百~几千条），一次读出后在内存里聚合，避免为每种维度加 SQL。
+     */
+    suspend fun loadReport(selectedYear: Int?): YearReport = withContext(Dispatchers.IO) {
+        runCatching {
+            val all = RedPacketStatsDatabase.get(HostInfo.application).dao().allRecords()
+            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+            val earliestYear = all.minOfOrNull { yearOf(it.timestamp) } ?: currentYear
+            val years = (currentYear downTo minOf(earliestYear, currentYear)).toList()
+            val filtered = if (selectedYear == null) {
+                all
+            } else {
+                all.filter { yearOf(it.timestamp) == selectedYear }
+            }
+            val success = filtered.filter { it.success }
+            val totalAmount = success.sumOf { it.money }
+            val months = if (selectedYear == null) {
+                emptyList()
+            } else {
+                (1..12).mapNotNull { month ->
+                    val inMonth = success.filter { monthOf(it.timestamp) == month }
+                    if (inMonth.isEmpty()) {
+                        null
+                    } else {
+                        MonthStat(month, inMonth.size.toLong(), inMonth.sumOf { it.money })
+                    }
+                }
+            }
+            YearReport(
+                years = years,
+                selectedYear = selectedYear,
+                totalCount = success.size.toLong(),
+                totalAmount = totalAmount,
+                avgAmount = if (success.isEmpty()) 0.0 else totalAmount / success.size,
+                failedCount = filtered.count { !it.success }.toLong(),
+                months = months,
+                records = filtered.take(RECENT_LIMIT),
+            )
+        }.onFailure { WeLogger.e(TAG, "failed to load year report", it) }
+            .getOrDefault(YearReport())
+    }
+
+    private fun yearOf(millis: Long): Int =
+        Calendar.getInstance().apply { timeInMillis = millis }.get(Calendar.YEAR)
+
+    private fun monthOf(millis: Long): Int =
+        Calendar.getInstance().apply { timeInMillis = millis }.get(Calendar.MONTH) + 1
+
     suspend fun clearAll(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             RedPacketStatsDatabase.get(HostInfo.application).dao().clearAll()

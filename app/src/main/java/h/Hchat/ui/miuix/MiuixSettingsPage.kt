@@ -1298,6 +1298,17 @@ object MiuixSettingsPage {
         }.apply {
             tag = PAGE_TAG
             setTag(R.id.hchat_settings_page_host, hostTag)
+            // 有别的 Activity（统计页、相册、系统弹窗等）盖上来时，本 Activity 会失去窗口焦点；
+            // 此时必须先摘掉返回钩子，否则系统返回事件会被本页吃掉——
+            // 表现就是「在统计页第一次侧滑没反应，第二次才退，而且是浮层退了一层」。
+            viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+                if (closed) return@addOnWindowFocusChangeListener
+                if (hasFocus) {
+                    installActivityBackHooks()
+                } else {
+                    unhookActivityBack()
+                }
+            }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) = Unit
                 override fun onViewDetachedFromWindow(view: View) {
