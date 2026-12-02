@@ -11202,15 +11202,28 @@ internal fun RedPacketMiuixPage(
                     templates = templates,
                     onBack = { bindingEditor = null },
                     onSave = { updated ->
-                        val normalized = normalizedRedPacketBinding(updated)
-                        val base = if (request.index in bindings.indices) {
-                            bindings.toMutableList().also { it.removeAt(request.index) }
+                        if (request.batch.size > 1) {
+                            // 批量添加：把这一页选的启用状态/模板统一应用到整批
+                            val normalized = request.batch.map { item ->
+                                normalizedRedPacketBinding(item).copy(
+                                    enabled = updated.enabled,
+                                    templateId = updated.templateId
+                                )
+                            }
+                            val next = upsertRedPacketBindings(bindings, normalized)
+                            bindings = next
+                            persistRules(nextBindings = next)
                         } else {
-                            bindings
+                            val normalized = normalizedRedPacketBinding(updated)
+                            val base = if (request.index in bindings.indices) {
+                                bindings.toMutableList().also { it.removeAt(request.index) }
+                            } else {
+                                bindings
+                            }
+                            val next = upsertRedPacketBindings(base, listOf(normalized))
+                            bindings = next
+                            persistRules(nextBindings = next)
                         }
-                        val next = upsertRedPacketBindings(base, listOf(normalized))
-                        bindings = next
-                        persistRules(nextBindings = next)
                         bindingEditor = null
                     },
                     onDelete = {
@@ -11246,10 +11259,13 @@ internal fun RedPacketMiuixPage(
                                 canDelete = existingIndex >= 0
                             )
                         } else if (additions.isNotEmpty()) {
-                            val next = upsertRedPacketBindings(bindings, additions)
-                            bindings = next
-                            persistRules(nextBindings = next)
-                            Toast.makeText(context, "已添加 ${additions.size} 个适用聊天", Toast.LENGTH_SHORT).show()
+                            // 多选批量添加：与单选一致，先进「启用/模板选择」页统一设置，保存时整批生效
+                            bindingEditor = RedPacketBindingEditorRequest(
+                                index = bindings.size,
+                                binding = additions.first(),
+                                canDelete = false,
+                                batch = additions
+                            )
                         }
                         bindingPicker = null
                     }
@@ -12552,15 +12568,17 @@ internal fun RedPacketBindingPage(
     var templateId by remember(request) { mutableStateOf(request.binding.templateId) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
+    val isBatch = request.batch.size > 1
     val targetTitle = request.binding.label.ifBlank { request.binding.targetId }
+    val pageTitle = if (isBatch) "批量添加（" + request.batch.size + " 个聊天）" else targetTitle
 
     PageScaffold(
-        title = targetTitle,
-        largeTitle = targetTitle,
+        title = pageTitle,
+        largeTitle = pageTitle,
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "保存聊天",
+                primaryText = if (isBatch) "保存并应用" else "保存聊天",
                 onPrimaryClick = {
                     onSave(
                         request.binding.copy(
@@ -12570,7 +12588,11 @@ internal fun RedPacketBindingPage(
                             overrideRule = null
                         )
                     )
-                    Toast.makeText(context, "适用聊天已保存", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        if (isBatch) "已为 " + request.batch.size + " 个聊天应用设置" else "适用聊天已保存",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 },
                 secondaryText = "返回",
                 onSecondaryClick = onBack
@@ -12585,17 +12607,29 @@ internal fun RedPacketBindingPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "聊天") }
+            item { SmallTitle(text = if (isBatch) "聊天（" + request.batch.size + " 个）" else "聊天") }
             item {
                 SettingsCard {
-                    InfoRow("名称", targetTitle)
-                    InsetDivider()
-                    InfoRow("ID", request.binding.targetId)
+                    if (isBatch) {
+                        request.batch.take(4).forEachIndexed { i, item ->
+                            if (i > 0) InsetDivider()
+                            InfoRow("名称", item.label.ifBlank { item.targetId })
+                        }
+                        if (request.batch.size > 4) {
+                            InsetDivider()
+                            InfoRow("其他", "还有 " + (request.batch.size - 4) + " 个聊天")
+                        }
+                    } else {
+                        InfoRow("名称", targetTitle)
+                        InsetDivider()
+                        InfoRow("ID", request.binding.targetId)
+                    }
                     InsetDivider()
                     SwitchRow(
                         checked = enabled,
                         title = "启用",
-                        summary = "关闭后这个聊天不会按模板自动抢红包",
+                        summary = if (isBatch) "关闭后这些聊天不会按模板自动抢红包"
+                        else "关闭后这个聊天不会按模板自动抢红包",
                         onCheckedChange = { enabled = it }
                     )
                 }

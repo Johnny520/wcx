@@ -8083,7 +8083,9 @@ internal data class RedPacketTemplateEditorRequest(
 internal data class RedPacketBindingEditorRequest(
     val index: Int,
     val binding: RedPacketRuleBinding,
-    val canDelete: Boolean
+    val canDelete: Boolean,
+    /** 多选批量添加时携带整批聊天；保存时把启用状态/模板统一应用到整批。单条编辑为空。 */
+    val batch: List<RedPacketRuleBinding> = emptyList()
 )
 
 internal data class TransferTemplateEditorRequest(
