@@ -1099,9 +1099,32 @@ object MiuixSettingsPage {
             }
             invokedBackCallback = null
         }
+        /** 收起输入法：浮层里有输入框，键盘弹出后页面被移除会把焦点还给宿主，
+         *  键盘要么留在屏幕上、要么被宿主重新唤起，看起来就是「点返回弹出键盘」。*/
+        fun hideImeNow() {
+            runCatching {
+                val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as? android.view.inputmethod.InputMethodManager
+                val token = activity.window?.decorView?.windowToken
+                if (imm != null && token != null) imm.hideSoftInputFromWindow(token, 0)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    activity.window?.insetsController?.hide(android.view.WindowInsets.Type.ime())
+                }
+            }
+        }
         fun closePage() {
             if (closed) return
             closed = true
+            // 先清焦点、收键盘，再拆页面：顺序反了会在移除瞬间把焦点交给宿主输入框，
+            // 系统随即重新唤起输入法。
+            runCatching {
+                page.clearFocus()
+                activity.currentFocus?.clearFocus()
+            }
+            hideImeNow()
+            // 布局变化/输入法关闭动画完成后可能复现，补两次延时收起。
+            activity.window?.decorView?.postDelayed({ hideImeNow() }, 120L)
+            activity.window?.decorView?.postDelayed({ hideImeNow() }, 360L)
             hostTag.close = null
             hostTag.collapseAgent = null
             settingsBackHandlers.clear()
@@ -1129,7 +1152,14 @@ object MiuixSettingsPage {
          * 表现就是点了返回什么都不发生。安全语义统一放在这里，避免漏改调用点。
          */
         fun popDetail() {
-            if (detailBackStack.size > 1) detailBackStack.removeLastOrNull() else closePage()
+            if (detailBackStack.size > 1) {
+                // 页面切换前先收键盘：详情页里的输入框仍持有焦点，切页后焦点落回宿主，
+                // 输入法会被重新唤起。
+                hideImeNow()
+                detailBackStack.removeLastOrNull()
+            } else {
+                closePage()
+            }
         }
         /**
          * 页面内「返回」统一入口：优先回上一级详情页；栈只有一层时（showFeature /
