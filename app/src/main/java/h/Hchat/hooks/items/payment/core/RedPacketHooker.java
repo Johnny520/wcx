@@ -332,7 +332,15 @@ public class RedPacketHooker {
         String my = sFastMyWxid;
         if (TextUtils.isEmpty(my)) my = getLoginWxid();
         RedPacketEffectiveRule rule = resolveRule(sender, talker, nativeUrl);
-        return filter.getRejectReason(sender, talker, content, exclusiveRecvUser, my, rule);
+        String result = filter.getRejectReason(sender, talker, content, exclusiveRecvUser, my, rule);
+        if (rule.keywordMode != 0 || result != null) {
+            logx("判定: " + (result == null ? "放行" : result)
+                    + " kwMode=" + rule.keywordMode
+                    + " kw=[" + rule.keywords + "]"
+                    + " text=[" + RedPacketParser.redPacketKeywordText(content) + "]"
+                    + " rule=" + rule.getSourceName());
+        }
+        return result;
     }
 
     private boolean shouldFilterRedBag(String nativeUrl) {
