@@ -235,10 +235,16 @@ fun AiConfigPanel(
             }
             Spacer(Modifier.size(4.dp))
             AiInputField(
-                label = "API 地址（可随意填，含端口/子路径）",
+                label = "API 地址（填到 /v1 即可）",
                 value = url,
                 placeholder = AiConfig.DEFAULT_URL,
                 onChange = { url = it; error = null },
+            )
+            Text(
+                text = "和 DeepSeek、Cherry Studio、ChatBox 一样：填 base 地址（如 https://xxx/v1）就行，/chat/completions 会自动补；填完整地址也照样用。",
+                fontSize = 11.sp,
+                color = WxPalette.textTertiary(),
+                modifier = Modifier.padding(start = 2.dp, top = 2.dp),
             )
             AiInputField(
                 label = "API Key",

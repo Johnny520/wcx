@@ -142,13 +142,17 @@ object TranslateSupport {
      * 已经带 `/chat/completions` 或 `/completions` 的原样返回。
      */
     fun normalizeApiUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
+        // 与主链路（AiConfig）用同一套规则：用户填 base 地址（如 https://xxx/v1）即可，
+        // 路径按 OpenAI 规范补全，不再各功能各写一套。
+        runCatching { AiSettings.chatUrlCandidates(trimmed).firstOrNull() }
+            .getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        val t = trimmed.trimEnd('/')
         return when {
-            trimmed.endsWith("/chat/completions", ignoreCase = true) -> trimmed
-            trimmed.endsWith("/completions", ignoreCase = true) -> trimmed
-            trimmed.endsWith("/v1", ignoreCase = true) -> "$trimmed/chat/completions"
-            else -> "$trimmed/v1/chat/completions"
+            t.endsWith("/chat/completions", ignoreCase = true) -> t
+            t.endsWith("/completions", ignoreCase = true) -> t
+            else -> "$t/chat/completions"
         }
     }
 

@@ -574,11 +574,8 @@ object AiConfig {
     // ── 地址与错误解析（各功能共用，避免每个功能各写一套） ──────────────────
 
     /**
-     * 归一化为 chat/completions 完整地址。兼容：
-     *  - 只填域名          → 补 `/v1/chat/completions`
-     *  - 填到 `/v1`、`/v3`、`/v4` → 补 `/chat/completions`
-     *  - 填到 `/models`    → 换成 `/chat/completions`
-     *  - 已经完整          → 原样返回
+     * 规范化用户填的地址：只补 scheme、去尾部斜杠，不改写路径。
+     * 路径补全交给 [chatUrlCandidates]（请求时按候选逐档尝试）。
      */
     fun normalizeChatUrl(raw: String): String {
         var trimmed = raw.trim()
@@ -586,11 +583,55 @@ object AiConfig {
         if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) {
             trimmed = "https://$trimmed"
         }
-        // **原样使用用户填的地址**：不补 /v1、不补 /chat/completions、不动子路径与端口。
-        // 中转站、自建网关、带自定义端口 / 子路径的地址都能直接用；
-        // 默认地址（DEFAULT_URL）本身是完整路径，所以留空时也不会缺东西。
+        // 用户填什么就是什么：只去掉尾部斜杠，不改写路径。
         return trimmed.trimEnd('/')
     }
+
+    /**
+     * 实际请求用的候选地址，与市面客户端（DeepSeek 官方、Cherry Studio、NextChat、ChatBox、
+     * 各类中转站）的规则一致：**用户填的是 base 地址，客户端按 OpenAI 规范补 /chat/completions**。
+     *
+     * 顺序（前一个不可用才试下一个）：
+     *  1. 已填完整（.../chat/completions）→ 只请求它
+     *  2. 填到 .../models → 换成 .../chat/completions
+     *  3. 其它：base + /chat/completions；base 不含版本段时再试 base + /v1/chat/completions；
+     *     最后回落到 base 本身（个别网关把 base 直接当 endpoint）
+     */
+    fun chatUrlCandidates(raw: String): List<String> {
+        val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
+        if (base.isEmpty()) return emptyList()
+        val lower = base.lowercase()
+        if (lower.endsWith("/chat/completions")) return listOf(base)
+        if (lower.endsWith("/models")) {
+            return listOf(base.dropLast("/models".length) + "/chat/completions")
+        }
+        val out = LinkedHashSet<String>()
+        out.add("$base/chat/completions")
+        if (!VERSION_SEGMENT.matches(base.substringAfterLast('/'))) {
+            out.add("$base/v1/chat/completions")
+        }
+        out.add(base)
+        return out.toList()
+    }
+
+    /** 与 [chatUrlCandidates] 对应的 /models 候选地址。 */
+    private fun modelUrlCandidates(raw: String): List<String> {
+        val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
+        if (base.isEmpty()) return emptyList()
+        val lower = base.lowercase()
+        if (lower.endsWith("/models")) return listOf(base)
+        if (lower.endsWith("/chat/completions")) {
+            return listOf(base.dropLast("/chat/completions".length) + "/models")
+        }
+        val out = LinkedHashSet<String>()
+        out.add("$base/models")
+        if (!VERSION_SEGMENT.matches(base.substringAfterLast('/'))) {
+            out.add("$base/v1/models")
+        }
+        return out.toList()
+    }
+
+    private val VERSION_SEGMENT = Regex("^v\\d+[a-zA-Z0-9]*$", RegexOption.IGNORE_CASE)
 
     /** 由 chat/completions 地址推导 OpenAI 兼容的 /models 地址。 */
     fun modelsUrl(raw: String): String {
@@ -647,6 +688,8 @@ object AiConfig {
         val models: List<String> = emptyList(),
         /** 鉴权类失败（401/403）：无需再用对话接口重试。 */
         val authFailure: Boolean = false,
+        /** 地址本身不是接口（404/405 或返回非 JSON）：可以换下一个候选地址再试。 */
+        val addressMismatch: Boolean = false,
     )
 
     /**
@@ -682,8 +725,19 @@ object AiConfig {
 
     /** 读取可用模型列表；失败时 [ProbeResult.message] 直接可展示。 */
     fun fetchModels(url: String, key: String): ProbeResult {
-        val target = modelsUrl(url)
-        if (target.isBlank()) return ProbeResult(false, "请填写 API 地址")
+        val targets = modelUrlCandidates(url)
+        if (targets.isEmpty()) return ProbeResult(false, "请填写 API 地址")
+        var last: ProbeResult? = null
+        for (target in targets) {
+            val result = fetchModelsAt(target, key)
+            if (result.ok || result.authFailure) return result
+            last = result
+            if (!result.addressMismatch) return result
+        }
+        return last ?: ProbeResult(false, "接口返回异常")
+    }
+
+    private fun fetchModelsAt(target: String, key: String): ProbeResult {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(target).openConnection() as HttpURLConnection).apply {
@@ -699,11 +753,12 @@ object AiConfig {
                     ok = false,
                     message = httpErrorText(code, body),
                     authFailure = code == 401 || code == 403,
+                    addressMismatch = code == 404 || code == 405,
                 )
             } else {
                 val ids = parseModelIds(body)
                 if (ids.isEmpty()) {
-                    ProbeResult(false, "接口返回异常")
+                    ProbeResult(false, "接口返回异常", addressMismatch = true)
                 } else {
                     ProbeResult(true, "获取成功", ids)
                 }
@@ -726,8 +781,20 @@ object AiConfig {
 
     /** 最小对话请求：只发一个 "ping"，`max_tokens=1`，用来验证 chat/completions 是否真的可用。 */
     private fun chatProbe(url: String, key: String, modelName: String): ProbeResult {
-        val target = normalizeChatUrl(url)
-        if (target.isBlank()) return ProbeResult(false, "请填写 API 地址")
+        val targets = chatUrlCandidates(url)
+        if (targets.isEmpty()) return ProbeResult(false, "请填写 API 地址")
+        var last: ProbeResult? = null
+        for (target in targets) {
+            val result = chatProbeAt(target, key, modelName)
+            if (result.ok || result.authFailure) return result
+            last = result
+            // 地址没问题、只是这一次请求被拒（参数/模型名）：换地址也没有意义
+            if (!result.addressMismatch) return result
+        }
+        return last ?: ProbeResult(false, "无法连接")
+    }
+
+    private fun chatProbeAt(target: String, key: String, modelName: String): ProbeResult {
         val body = buildJsonObject {
             put("model", modelName)
             put("messages", buildJsonArray {
@@ -768,6 +835,7 @@ object AiConfig {
                         ok = false,
                         message = httpErrorText(code, response),
                         authFailure = code == 401 || code == 403,
+                        addressMismatch = code == 404 || code == 405,
                     )
                 }
             } else {
@@ -778,7 +846,8 @@ object AiConfig {
                     ProbeResult(true, "连接成功")
                 } else {
                     val server = extractServerError(response)
-                    ProbeResult(false, server ?: "响应格式异常")
+                    // 200 但返回的是网页/别的 JSON（说明这个地址不是接口），换候选地址再试
+                    ProbeResult(false, server ?: "响应格式异常", addressMismatch = true)
                 }
             }
         } catch (error: Exception) {
@@ -880,7 +949,10 @@ object AiConfig {
             return ChatResult(null, error)
         }
 
-        val requestUrl = chatUrl
+        // 用户填的是 base 地址（DeepSeek / 各类中转站都是这样填），这里按 OpenAI 规范补全路径，
+        // 前一档不可用（404/405/返回网页）才换下一档；填完整地址时只有一档，行为不变。
+        val candidateUrls = chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL })
+        val requestUrl = candidateUrls.firstOrNull() ?: chatUrl
         val timeoutSeconds = readTimeoutMs / 1000
 
         // 思考参数没有统一标准：DeepSeek 认 `thinking`，OpenAI 系认 `reasoning_effort`。
@@ -920,6 +992,10 @@ object AiConfig {
         var parsed: ParsedMessage? = null
 
         var index = 0
+        var urlIndex = 0
+        var currentUrl = requestUrl
+        while (true) {
+        index = 0
         while (index < plans.size) {
             val plan = plans[index]
             requestBody = buildBody(
@@ -927,7 +1003,7 @@ object AiConfig {
                 plan.maxTokens, plan.thinking, plan.effort,
             )
             val http = try {
-                post(requestUrl, requestBody, readTimeoutMs)
+                post(currentUrl, requestBody, readTimeoutMs)
             } catch (error: Exception) {
                 val message = networkErrorText(error, timeoutSeconds)
                 WeLogger.e(TAG, "chat failed", error)
@@ -957,6 +1033,21 @@ object AiConfig {
                     ).joinToString(" + ") + "，本次降级重试",
                 )
                 index++
+                continue
+            }
+            break
+        }
+            // 地址层面的回落：只有「这个地址不是接口」才换下一个候选
+            val addressMismatch = lastCode == 404 || lastCode == 405 ||
+                (lastCode in 200..299 && parsed == null)
+            if (addressMismatch && urlIndex < candidateUrls.size - 1) {
+                WeLogger.i(TAG, "地址 " + currentUrl + " 不可用(code=" + lastCode + ")，换候选地址重试")
+                urlIndex++
+                currentUrl = candidateUrls[urlIndex]
+                lastCode = 0
+                lastRaw = ""
+                lastError = null
+                parsed = null
                 continue
             }
             break
