@@ -34,8 +34,9 @@ permissions:
 
 jobs:
   build:
-    # 卡死保护：Hchat 整树后构建正常 30-45 分钟，超过 90 分钟视为异常直接失败
-    timeout-minutes: 90
+    # 卡死保护：Hchat 整树后构建正常 30-45 分钟；R8 偶发跑到 85+ 分钟，
+    # 上限放到 150 分钟，避免正常长尾构建被误判取消。
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' || 
