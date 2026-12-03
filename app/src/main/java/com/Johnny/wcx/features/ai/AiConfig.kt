@@ -113,6 +113,90 @@ object AiConfig {
     const val KEY_RECOGNIZE_IMAGES = "ai_recognize_images"
 
     /**
+     * 流式输出开关。
+     *
+     * 模块内的请求统一走「一次性返回」：部分服务商在 `stream=true` 时只回 SSE 片段、
+     * 不返回完整 JSON，直接改请求体反而会让配置校验失败。这里保存偏好，供后续实现流式解析。
+     */
+    const val KEY_STREAM = "ai_global_stream"
+    const val KEY_TIMEOUT_SECONDS = "ai_global_timeout_seconds"
+    const val KEY_SYSTEM_PROMPT = "ai_global_system_prompt"
+    const val KEY_RETRY_COUNT = "ai_global_retry_count"
+    const val KEY_THINK_MODE = "ai_global_think_mode"
+
+    const val THINK_OFF = "off"
+    const val THINK_AUTO = "auto"
+    const val THINK_FORCE = "force"
+
+    const val DEFAULT_TIMEOUT_SECONDS = 60
+
+    /** 最近一次 HTTP 原始响应体（「查看原始响应」用）。 */
+    @Volatile
+    var lastRawBody: String = ""
+        private set
+
+    val streamEnabled: Boolean
+        get() = runCatching { WePrefs.getBoolOrDef(KEY_STREAM, false) }.getOrDefault(false)
+
+    fun setStreamEnabled(enabled: Boolean) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putBool(KEY_STREAM, enabled) }
+    }
+
+    /** 请求超时（秒），5~180。 */
+    val timeoutSeconds: Int
+        get() = runCatching { WePrefs.getIntOrDef(KEY_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS) }
+            .getOrDefault(DEFAULT_TIMEOUT_SECONDS).coerceIn(5, 180)
+
+    fun setTimeoutSeconds(seconds: Int) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putInt(KEY_TIMEOUT_SECONDS, seconds.coerceIn(5, 180)) }
+    }
+
+    /** 系统提示词：非空时自动作为第一条 system 消息。 */
+    val systemPrompt: String
+        get() = readString(KEY_SYSTEM_PROMPT)
+
+    fun setSystemPrompt(text: String) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putString(KEY_SYSTEM_PROMPT, text) }
+    }
+
+    /** 网络失败重试次数（0~3）。 */
+    val retryCount: Int
+        get() = runCatching { WePrefs.getIntOrDef(KEY_RETRY_COUNT, 0) }.getOrDefault(0).coerceIn(0, 3)
+
+    fun setRetryCount(count: Int) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putInt(KEY_RETRY_COUNT, count.coerceIn(0, 3)) }
+    }
+
+    /** 思考模式：off / auto（跟随「深度思考」开关）/ force。 */
+    val thinkMode: String
+        get() = readString(KEY_THINK_MODE).ifBlank { THINK_AUTO }
+
+    fun setThinkMode(mode: String) {
+        if (!prefsAvailable) return
+        val safe = when (mode) {
+            THINK_OFF, THINK_FORCE -> mode
+            else -> THINK_AUTO
+        }
+        runCatching { WePrefs.putString(KEY_THINK_MODE, safe) }
+    }
+
+    /** 直接写入连接信息（保存配置用，不改变「已激活」状态）。 */
+    fun setConnection(url: String, key: String, modelName: String) {
+        if (!prefsAvailable) return
+        runCatching {
+            WePrefs.putString(KEY_URL, url.trim())
+            WePrefs.putString(KEY_API_KEY, key.trim())
+            WePrefs.putString(KEY_MODEL, modelName.trim())
+            WePrefs.putBool(KEY_MIGRATED, true)
+        }.onFailure { WeLogger.e(TAG, "save connection failed", it) }
+        _status.value = loadStatus()
+    }
+
+    /**
      * 识图模型：图片相关请求（读图翻译、看图理解）单独指定一个支持视觉的模型。
      * 留空表示跟主模型相同 —— 主模型本身支持识图时不用填。
      */
@@ -1152,6 +1236,16 @@ object AiConfig {
         // 用户填的是 base 地址（DeepSeek / 各类中转站都是这样填），这里按 OpenAI 规范补全路径，
         // 前一档不可用（404/405/返回网页）才换下一档；填完整地址时只有一档，行为不变。
         val style = apiStyle
+        // 系统提示词：配置非空且调用方没自带 system 时，作为第一条 system 消息。
+        val sysPrompt = systemPrompt.trim()
+        val effectiveMessages = if (sysPrompt.isNotEmpty() && messages.none { it.role == "system" }) {
+            buildList<ChatMessage> {
+                add(ChatMessage("system", sysPrompt))
+                addAll(messages)
+            }
+        } else {
+            messages
+        }
         val candidateUrls = chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL }, style)
         val requestUrl = candidateUrls.firstOrNull() ?: chatUrl
         val timeoutSeconds = readTimeoutMs / 1000
@@ -1162,7 +1256,11 @@ object AiConfig {
         // 少了「只发 reasoning_effort」这一档时，OpenAI 系服务商永远开不了思考（两档都 400）。
         // 降级只影响本次请求，不改用户的开关值 —— 换个支持的服务商下次照样开着。
         // 最后一档不带 max_tokens：服务商不认这个参数或嫌它太大时，链路仍能跑完。
-        val useThinking = thinking ?: isThinkingEnabled
+        val useThinking = thinking ?: when (thinkMode) {
+            THINK_OFF -> false
+            THINK_FORCE -> true
+            else -> isThinkingEnabled
+        }
         val level = thinkingLevel
         val tokens = maxTokens
         val plans = buildList {
@@ -1200,7 +1298,7 @@ object AiConfig {
         while (index < plans.size) {
             val plan = plans[index]
             requestBody = buildBody(
-                messages, tools, effectiveTemperature,
+                effectiveMessages, tools, effectiveTemperature,
                 plan.maxTokens, plan.thinking, plan.effort, style,
             )
             val http = try {
@@ -1441,8 +1539,28 @@ object AiConfig {
                 .getOrNull().orEmpty()
         }
 
-    /** 发一次 POST，返回状态码与原始响应体；网络异常往外抛，由 [chatWithTools] 统一转文案。 */
+    /**
+     * 发一次 POST，网络类异常按 [retryCount] 重试。
+     *
+     * HTTP 4xx/5xx 不重试（响应体里已经有服务端的明确原因），只重试连接失败/超时这类瞬时问题。
+     */
     private fun post(url: String, body: String, readTimeoutMs: Int): HttpResponse {
+        val attempts = retryCount
+        var lastError: Exception? = null
+        for (attempt in 0..attempts) {
+            try {
+                return postOnce(url, body, readTimeoutMs)
+            } catch (e: Exception) {
+                lastError = e
+                if (e !is java.io.IOException || attempt >= attempts) break
+                WeLogger.w(TAG, "请求失败，${attempt + 1}/$attempts 次重试: ${e.message}")
+                runCatching { Thread.sleep(500L * (attempt + 1)) }
+            }
+        }
+        throw lastError ?: IllegalStateException("请求失败")
+    }
+
+    private fun postOnce(url: String, body: String, readTimeoutMs: Int): HttpResponse {
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -1465,6 +1583,7 @@ object AiConfig {
 
             val code = connection.responseCode
             val response = readBody(connection, code)
+            lastRawBody = if (response.length > 4000) response.take(4000) else response
             return HttpResponse(code, response)
         } finally {
             runCatching { connection?.disconnect() }
