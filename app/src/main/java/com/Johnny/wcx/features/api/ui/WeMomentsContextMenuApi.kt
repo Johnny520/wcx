@@ -54,7 +54,31 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         val source: Any? = null
     )
 
-    private val methodOnCreateMenu by dexMethod {
+    /**
+     * 长按菜单的「创建」入口。
+     *
+     * 旧锚点用的是日志串 `onMMCreateContextMenu error` —— 8.0.80 已把它彻底删掉
+     * （string_ids 里都检索不到），dexMethod 又没开 allowFailure，于是整个 API 的
+     * onEnable 抛异常，**所有朋友圈长按菜单项（伪评论/伪点赞…）一项都不出现**。
+     *
+     * 新锚点：create 侧方法保留了 `onCreateContextMenu` 方法名与
+     * `(ContextMenu, View, ContextMenuInfo)` 签名，并且引用
+     * `MicroMsg.TimelineOnCreateContextMenuListener`（主页的 h1 与 Improve 系列
+     * 的 a(...) 都引用这个 TAG 串）。
+     */
+    private val methodOnCreateMenu by dexMethod(allowMultiple = true, allowFailure = true) {
+        matcher {
+            paramCount(3)
+            paramTypes(
+                "android.view.ContextMenu",
+                "android.view.View",
+                "android.view.ContextMenu\$ContextMenuInfo"
+            )
+            usingStrings("MicroMsg.TimelineOnCreateContextMenuListener")
+        }
+    }
+    /** 旧版微信（8.0.79 及更早）的 create 入口锚点，新版命中 0 → 自动跳过。 */
+    private val methodOnCreateMenuLegacy by dexMethod(allowFailure = true) {
         searchPackages("com.tencent.mm.plugin.sns.ui.listener")
         matcher {
             usingStrings("onMMCreateContextMenu error")
@@ -137,9 +161,25 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     }
 
     override fun onEnable() {
-        methodOnCreateMenu.method.hookAfter {
-            handleCreateMenu(this)
+        // 主页信息流 / Improve 信息流各有 create 方法，全部挂上（allowMultiple）。
+        val createMethods = runCatching { methodOnCreateMenu.candidateMethods() }.getOrDefault(emptyList())
+        if (createMethods.isEmpty()) {
+            WeLogger.w(TAG, "朋友圈长按菜单创建方法未定位，菜单项不会出现")
         }
+        val allCreateMethods = createMethods.toMutableList()
+        if (!methodOnCreateMenuLegacy.isPlaceholder) {
+            runCatching { allCreateMethods += methodOnCreateMenuLegacy.method }
+                .onFailure { WeLogger.w(TAG, "旧版 create 锚点不可用: ${it.message}") }
+        }
+        allCreateMethods.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
+            .forEach { m ->
+                runCatching {
+                    m.hookAfter { handleCreateMenu(this) }
+                }.onFailure {
+                    WeLogger.w(TAG, "hook create menu failed: ${m.declaringClass?.name}#${m.name}", it)
+                }
+            }
+        WeLogger.i(TAG, "朋友圈长按菜单已挂 ${allCreateMethods.size} 个创建入口")
 
         methodOnItemSelected.method.hookAfter {
             handleSelectMenu(this)
@@ -193,6 +233,8 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
             try {
                 if (!item.shouldShow(resolved, item.id)) continue
+                // 幂等：主页与 Improve 两套 create 都挂上了，同一次长按不要重复插入
+                if (runCatching { menu.findItem(item.id) != null }.getOrDefault(false)) continue
                 menu.reflekt()
                     .firstMethod {
                         parameters(Int::class, CharSequence::class, Drawable::class)

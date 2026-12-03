@@ -444,6 +444,11 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         // groups need a DB read to materialize their member list, and doing that while WeChat is
         // already running the list query would nest reads on the same path.
         setActiveGroup(group)
+        WeLogger.i(
+            TAG,
+            "选中分组: name=${group?.name} type=${group?.type} members=${group?.members?.size ?: 0} " +
+                    "predicate=${activePredicate?.take(200)}"
+        )
         // No DB writes: reloadConversations re-runs the list query on the main thread, and our
         // query hook injects the new filter, so the visible rows change without touching any row.
         WeConversationApi.reloadConversations()
@@ -559,6 +564,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
     // Returns the rewritten SQL, or null to leave it untouched (all non-list queries and "全部").
     private fun rewriteConversationListSql(sql: String): String? {
         val predicate = activePredicate ?: return null
+        if (predicate == "0") {
+            WeLogger.w(TAG, "当前分组谓词为空集合（members 解析不到），列表将显示为空: group=${activeGroupId}")
+        }
         if (!looksLikeConversationListQuery(sql)) {
             // 谓词在但这条 SQL 不像主页列表查询：以前完全静默，排查「分组切过去没有效果」无从下手。
             if (sql.contains("rconversation", ignoreCase = true)) {
@@ -661,9 +669,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
             lower.contains("conversationboxservice")) return false
         // The homepage list query is the one carrying per-conversation display columns; ignore
         // aggregate/count/single-row lookups so we don't corrupt unrelated reads.
-        return lower.contains("conversationtime") &&
-                lower.contains("unreadcount") &&
-                lower.contains("digestuser")
+        // 8.0.80 起列表查询的列选择与旧版不同（digestUser 在某些查询里已不再出现），
+        // 只保留「会话时间 + 未读数」这两个主页列表必带的列，避免分组过滤被整体跳过。
+        return lower.contains("conversationtime") && lower.contains("unreadcount")
     }
 
     // Insert an extra WHERE predicate before any ORDER BY / GROUP BY / LIMIT tail, joining with the
