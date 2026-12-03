@@ -352,9 +352,8 @@ fun AiConfigPanel(
                 if (result.models.isNotEmpty()) models = result.models
                 testResult = TestOutcome(result.ok, result.message, elapsed, AiConfig.lastRawBody)
                 panelStatus = if (result.ok) PanelStatus.OK else PanelStatus.FAIL
-                if (result.ok) {
-                    if (model.isBlank() && targetModel.isNotBlank()) model = targetModel
-                    if (targetModel.isNotBlank()) AiConfig.markActive()
+                if (result.ok && model.isBlank() && targetModel.isNotBlank()) {
+                    model = targetModel
                 }
             }
         }
