@@ -41,6 +41,20 @@ object AiConfig {
     const val KEY_URL = "ai_global_api_url"
     const val KEY_API_KEY = "ai_global_api_key"
     const val KEY_MODEL = "ai_global_model"
+
+    /** 接口协议：chat = OpenAI Chat Completions；responses = OpenAI Responses API（/v1/responses）。 */
+    const val KEY_API_STYLE = "ai_global_api_style"
+    const val STYLE_CHAT = "chat"
+    const val STYLE_RESPONSES = "responses"
+
+    /** 额外请求头：每行 `Name: Value`。中转站/网关常要 x-api-key、X-Token 之类的自定义头。 */
+    const val KEY_EXTRA_HEADERS = "ai_global_extra_headers"
+
+    /** 端点后缀（手动选择）：空 = 自动；"chat/completions" / "responses"。 */
+    const val KEY_ENDPOINT = "ai_global_api_endpoint"
+    const val ENDPOINT_AUTO = ""
+    const val ENDPOINT_CHAT = "chat/completions"
+    const val ENDPOINT_RESPONSES = "responses"
     private const val KEY_ACTIVE = "ai_global_active"
     private const val KEY_DETAIL = "ai_global_status_detail"
     private const val KEY_CHECKED_AT = "ai_global_checked_at"
@@ -259,6 +273,32 @@ object AiConfig {
         get() = normalizeChatUrl(rawUrl.ifBlank { DEFAULT_URL })
 
     val apiKey: String get() = rawApiKey.trim()
+
+    val apiStyle: String
+        get() = readString(KEY_API_STYLE).trim().lowercase().ifBlank { STYLE_CHAT }
+
+    /** 原始多行文本（设置界面编辑用），[extraHeaders] 才是解析后的键值对。 */
+    val rawExtraHeaders: String
+        get() = readString(KEY_EXTRA_HEADERS)
+
+    val extraHeaders: Map<String, String>
+        get() = parseExtraHeaders(readString(KEY_EXTRA_HEADERS))
+
+    fun setApiStyle(style: String) {
+        runCatching { WePrefs.putString(KEY_API_STYLE, style.trim().lowercase()) }
+    }
+
+    fun setExtraHeaders(raw: String) {
+        runCatching { WePrefs.putString(KEY_EXTRA_HEADERS, raw) }
+    }
+
+    /** 手动选择的端点后缀；空表示按协议自动推断。 */
+    val endpointChoice: String
+        get() = readString(KEY_ENDPOINT).trim().trimStart('/')
+
+    fun setEndpointChoice(value: String) {
+        runCatching { WePrefs.putString(KEY_ENDPOINT, value.trim().trimStart('/')) }
+    }
 
     val model: String get() = rawModel.trim().ifBlank { DEFAULT_MODEL }
 
@@ -577,6 +617,22 @@ object AiConfig {
      * 规范化用户填的地址：只补 scheme、去尾部斜杠，不改写路径。
      * 路径补全交给 [chatUrlCandidates]（请求时按候选逐档尝试）。
      */
+    /** 解析多行 `Name: Value` 请求头；空行与 # 注释忽略，非法行跳过。 */
+    fun parseExtraHeaders(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        raw.lineSequence().forEach { line ->
+            val text = line.trim()
+            if (text.isEmpty() || text.startsWith("#")) return@forEach
+            val sep = text.indexOf(':')
+            if (sep <= 0) return@forEach
+            val name = text.substring(0, sep).trim()
+            val value = text.substring(sep + 1).trim()
+            if (name.isNotEmpty() && value.isNotEmpty()) out[name] = value
+        }
+        return out
+    }
+
     fun normalizeChatUrl(raw: String): String {
         var trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
@@ -597,11 +653,43 @@ object AiConfig {
      *  3. 其它：base + /chat/completions；base 不含版本段时再试 base + /v1/chat/completions；
      *     最后回落到 base 本身（个别网关把 base 直接当 endpoint）
      */
-    fun chatUrlCandidates(raw: String): List<String> {
+    fun chatUrlCandidates(raw: String, style: String = STYLE_CHAT): List<String> {
         val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
         if (base.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        // 1) 用户手动选的端点优先（自动识别 / 手动 chip）
+        val chosen = endpointChoice
+        if (chosen.isNotEmpty()) {
+            val suffix = "/" + chosen
+            if (base.lowercase().endsWith(suffix.lowercase())) {
+                out.add(base)
+            } else {
+                out.add(base + suffix)
+            }
+        }
+        // 2) 再按协议补默认候选，保证手动选的端点不可用时还能自动救场
+        out.addAll(defaultChatCandidates(base, style))
+        return out.toList()
+    }
+
+    private fun defaultChatCandidates(base: String, style: String): List<String> {
         val lower = base.lowercase()
+        // Responses API（/v1/responses）：部分中转站已弃用 chat/completions，只提供这个端点。
+        if (style == STYLE_RESPONSES) {
+            if (lower.endsWith("/responses")) return listOf(base)
+            if (lower.endsWith("/chat/completions")) {
+                return listOf(base.dropLast("/chat/completions".length) + "/responses")
+            }
+            val out = LinkedHashSet<String>()
+            out.add("$base/responses")
+            if (!VERSION_SEGMENT.matches(base.substringAfterLast('/'))) out.add("$base/v1/responses")
+            out.add(base)
+            return out.toList()
+        }
         if (lower.endsWith("/chat/completions")) return listOf(base)
+        if (lower.endsWith("/responses")) {
+            return listOf(base.dropLast("/responses".length) + "/chat/completions")
+        }
         if (lower.endsWith("/models")) {
             return listOf(base.dropLast("/models".length) + "/chat/completions")
         }
@@ -612,6 +700,48 @@ object AiConfig {
         }
         out.add(base)
         return out.toList()
+    }
+
+    /** 自动识别结果：某个端点是否可用。 */
+    data class EndpointProbe(
+        val label: String,
+        val url: String,
+        val style: String,
+        val ok: Boolean,
+        val message: String,
+    )
+
+    /**
+     * 自动识别常见端点：chat/completions 与 responses 两套协议各探一次，
+     * 调用方把可用项展示给用户点选（不可用的也带上原因，便于判断是 key/模型问题还是端点问题）。
+     */
+    fun detectEndpoints(raw: String, key: String, modelName: String): List<EndpointProbe> {
+        val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
+        if (base.isEmpty()) return emptyList()
+        val m = modelName.trim().ifBlank { DEFAULT_MODEL }
+        val combos = listOf(
+            Triple("/chat/completions", STYLE_CHAT, ENDPOINT_CHAT),
+            Triple("/responses", STYLE_RESPONSES, ENDPOINT_RESPONSES),
+        )
+        return combos.map { (path, style, label) ->
+            val lower = base.lowercase()
+            val url = when {
+                lower.endsWith(path) -> base
+                lower.endsWith("/chat/completions") && path == "/responses" ->
+                    base.dropLast("/chat/completions".length) + path
+                lower.endsWith("/responses") && path == "/chat/completions" ->
+                    base.dropLast("/responses".length) + path
+                else -> base + path
+            }
+            val result = probeOnce(url, key, m, style)
+            EndpointProbe(
+                label = label,
+                url = url,
+                style = style,
+                ok = result.ok,
+                message = result.message,
+            )
+        }
     }
 
     /** 与 [chatUrlCandidates] 对应的 /models 候选地址。 */
@@ -743,6 +873,7 @@ object AiConfig {
             connection = (URL(target).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 connectTimeout = 15_000
                 readTimeout = 15_000
             }
@@ -780,6 +911,10 @@ object AiConfig {
     }.getOrDefault(emptyList())
 
     /** 最小对话请求：只发一个 "ping"，`max_tokens=1`，用来验证 chat/completions 是否真的可用。 */
+    /** 指定协议探测单个端点（自动识别用）。 */
+    private fun probeOnce(url: String, key: String, modelName: String, style: String): ProbeResult =
+        chatProbeAt(url, key, modelName, style)
+
     private fun chatProbe(url: String, key: String, modelName: String): ProbeResult {
         val targets = chatUrlCandidates(url)
         if (targets.isEmpty()) return ProbeResult(false, "请填写 API 地址")
@@ -794,18 +929,32 @@ object AiConfig {
         return last ?: ProbeResult(false, "无法连接")
     }
 
-    private fun chatProbeAt(target: String, key: String, modelName: String): ProbeResult {
-        val body = buildJsonObject {
-            put("model", modelName)
-            put("messages", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("content", "ping")
+    private fun chatProbeAt(
+        target: String,
+        key: String,
+        modelName: String,
+        style: String = apiStyle,
+    ): ProbeResult {
+        val responsesStyle = style == STYLE_RESPONSES
+        val body = if (responsesStyle) {
+            buildJsonObject {
+                put("model", modelName)
+                put("input", "ping")
+                put("max_output_tokens", 16)
+            }.toString()
+        } else {
+            buildJsonObject {
+                put("model", modelName)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", "ping")
+                    })
                 })
-            })
-            put("max_tokens", 1)
-            put("temperature", 0)
-        }.toString()
+                put("max_tokens", 1)
+                put("temperature", 0)
+            }.toString()
+        }
 
         var connection: HttpURLConnection? = null
         return try {
@@ -813,6 +962,7 @@ object AiConfig {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 doOutput = true
                 connectTimeout = 15_000
                 readTimeout = 30_000
@@ -840,7 +990,12 @@ object AiConfig {
                 }
             } else {
                 val hasChoices = runCatching {
-                    json.parseToJsonElement(response).jsonObject["choices"]?.jsonArray?.isNotEmpty() == true
+                    val root = json.parseToJsonElement(response).jsonObject
+                    if (responsesStyle) {
+                        root["output"]?.jsonArray != null || root["status"] != null
+                    } else {
+                        root["choices"]?.jsonArray?.isNotEmpty() == true
+                    }
                 }.getOrDefault(false)
                 if (hasChoices) {
                     ProbeResult(true, "连接成功")
@@ -951,7 +1106,8 @@ object AiConfig {
 
         // 用户填的是 base 地址（DeepSeek / 各类中转站都是这样填），这里按 OpenAI 规范补全路径，
         // 前一档不可用（404/405/返回网页）才换下一档；填完整地址时只有一档，行为不变。
-        val candidateUrls = chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL })
+        val style = apiStyle
+        val candidateUrls = chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL }, style)
         val requestUrl = candidateUrls.firstOrNull() ?: chatUrl
         val timeoutSeconds = readTimeoutMs / 1000
 
@@ -1000,7 +1156,7 @@ object AiConfig {
             val plan = plans[index]
             requestBody = buildBody(
                 messages, tools, effectiveTemperature,
-                plan.maxTokens, plan.thinking, plan.effort,
+                plan.maxTokens, plan.thinking, plan.effort, style,
             )
             val http = try {
                 post(currentUrl, requestBody, readTimeoutMs)
@@ -1013,7 +1169,7 @@ object AiConfig {
             lastCode = http.code
             lastRaw = http.body
             if (http.code in 200..299) {
-                parsed = parseResponse(http.body)
+                parsed = parseResponse(http.body, style)
                 lastError = null
                 break
             }
@@ -1121,7 +1277,25 @@ object AiConfig {
         maxTokens: Int,
         thinking: Boolean,
         effort: ThinkingLevel?,
-    ): String = buildJsonObject {
+        style: String,
+    ): String {
+        // Responses API（/v1/responses）：input 数组 + max_output_tokens；不带 tools（该协议工具调用格式不同）
+        if (style == STYLE_RESPONSES) {
+            return buildJsonObject {
+                put("model", model)
+                put("input", buildJsonArray {
+                    messages.forEach { message ->
+                        add(buildJsonObject {
+                            put("role", message.role)
+                            put("content", message.content.orEmpty())
+                        })
+                    }
+                })
+                if (maxTokens > 0) put("max_output_tokens", maxTokens)
+                put("temperature", temperature)
+            }.toString()
+        }
+        return buildJsonObject {
         put("model", model)
         put("messages", buildJsonArray {
             messages.forEach { message ->
@@ -1193,6 +1367,8 @@ object AiConfig {
      * 2xx 分支不包 `runCatching`：读流失败属于网络错误，应该抛给调用方转成文案，
      * 吞成空串会被当成「服务端返回空」。
      */
+    }
+
     private fun readBody(connection: HttpURLConnection, code: Int): String =
         if (code in 200..299) {
             connection.inputStream.bufferedReader().use { it.readText() }
@@ -1209,6 +1385,8 @@ object AiConfig {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer $apiKey")
+                // 用户自定义请求头（中转站/网关常要 x-api-key、X-Token 等）：放在最后，可覆盖默认值
+                extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 doOutput = true
                 connectTimeout = 20_000
                 readTimeout = readTimeoutMs
@@ -1236,7 +1414,37 @@ object AiConfig {
      * 与旧版 `parseFirstMessage` 的差别：正文和 tool_calls 是并列关系，二者有其一就算成功；
      * 两者都拿不到才返回 null，由调用方判定为「响应格式异常」。
      */
-    private fun parseResponse(body: String): ParsedMessage? = runCatching {
+    private fun parseResponse(body: String, style: String = STYLE_CHAT): ParsedMessage? {
+        if (style == STYLE_RESPONSES) return parseResponsesResponse(body)
+        return parseChatResponse(body)
+    }
+
+    /** Responses API 的回复：output[].content[] 里 type=output_text 的 text 拼接。 */
+    private fun parseResponsesResponse(body: String): ParsedMessage? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val output = root["output"]?.jsonArray ?: return@runCatching null
+        val text = StringBuilder()
+        output.forEach { item ->
+            val obj = item.jsonObject
+            if (obj["type"]?.jsonPrimitive?.contentOrNull == "message") {
+                obj["content"]?.jsonArray?.forEach { part ->
+                    val partObj = part.jsonObject
+                    if (partObj["type"]?.jsonPrimitive?.contentOrNull == "output_text") {
+                        partObj["text"]?.jsonPrimitive?.contentOrNull?.let { text.append(it) }
+                    }
+                }
+            }
+        }
+        val result = text.toString().trim().takeIf { it.isNotEmpty() } ?: return@runCatching null
+        ParsedMessage(
+            text = result,
+            toolCalls = emptyList(),
+            finishReason = root["status"]?.jsonPrimitive?.contentOrNull,
+            reasoning = null,
+        )
+    }.getOrNull()
+
+    private fun parseChatResponse(body: String): ParsedMessage? = runCatching {
         val choice = json.parseToJsonElement(body).jsonObject["choices"]
             ?.jsonArray?.firstOrNull()?.jsonObject ?: return@runCatching null
         val message = choice["message"]?.jsonObject ?: return@runCatching null

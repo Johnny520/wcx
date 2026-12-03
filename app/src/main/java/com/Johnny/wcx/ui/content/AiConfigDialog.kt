@@ -103,6 +103,11 @@ fun AiConfigPanel(
     var url by remember { mutableStateOf(AiConfig.rawUrl) }
     var key by remember { mutableStateOf(AiConfig.rawApiKey) }
     var model by remember { mutableStateOf(AiConfig.rawModel) }
+    var apiStyle by remember { mutableStateOf(AiConfig.apiStyle) }
+    var endpoint by remember { mutableStateOf(AiConfig.endpointChoice) }
+    var extraHeadersRaw by remember { mutableStateOf(AiConfig.rawExtraHeaders) }
+    var detecting by remember { mutableStateOf(false) }
+    var detectResults by remember { mutableStateOf<List<AiConfig.EndpointProbe>>(emptyList()) }
     var thinking by remember { mutableStateOf(AiConfig.status.thinking) }
     var thinkingLevel by remember { mutableStateOf(AiConfig.thinkingLevel) }
     var advanced by remember { mutableStateOf(false) }
@@ -158,6 +163,10 @@ fun AiConfigPanel(
         }
         val targetUrl = url.trim().ifBlank { AiConfig.DEFAULT_URL }
         val targetModel = model.trim().ifBlank { AiConfig.DEFAULT_MODEL }
+        // 协议与额外请求头先落库：接下来的验证请求本身就要用到它们
+        AiConfig.setApiStyle(apiStyle)
+        AiConfig.setExtraHeaders(extraHeadersRaw)
+        AiConfig.setEndpointChoice(endpoint)
         verifying = true
         error = null
         scope.launch(Dispatchers.IO) {
@@ -246,6 +255,104 @@ fun AiConfigPanel(
                 color = WxPalette.textTertiary(),
                 modifier = Modifier.padding(start = 2.dp, top = 2.dp),
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "接口协议",
+                    fontSize = 12.sp,
+                    color = WxPalette.textSecondary(),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                CfgChip("Chat Completions", apiStyle == AiConfig.STYLE_CHAT) {
+                    apiStyle = AiConfig.STYLE_CHAT
+                }
+                CfgChip("Responses API", apiStyle == AiConfig.STYLE_RESPONSES) {
+                    apiStyle = AiConfig.STYLE_RESPONSES
+                }
+            }
+            AiInputField(
+                label = "额外请求头（每行一个 Name: Value，可留空）",
+                value = extraHeadersRaw,
+                placeholder = "x-api-key: sk-xxx\nX-Token: abc",
+                onChange = { extraHeadersRaw = it },
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "端点",
+                    fontSize = 12.sp,
+                    color = WxPalette.textSecondary(),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                CfgChip("自动", endpoint.isEmpty()) {
+                    endpoint = AiConfig.ENDPOINT_AUTO
+                }
+                CfgChip("/chat/completions", endpoint == AiConfig.ENDPOINT_CHAT) {
+                    endpoint = AiConfig.ENDPOINT_CHAT
+                    apiStyle = AiConfig.STYLE_CHAT
+                }
+                CfgChip("/responses", endpoint == AiConfig.ENDPOINT_RESPONSES) {
+                    endpoint = AiConfig.ENDPOINT_RESPONSES
+                    apiStyle = AiConfig.STYLE_RESPONSES
+                }
+                CfgChip(if (detecting) "识别中…" else "自动识别", false) {
+                    if (!detecting) {
+                        detecting = true
+                        error = null
+                        detectResults = emptyList()
+                        scope.launch(Dispatchers.IO) {
+                            val results = runCatching {
+                                AiConfig.detectEndpoints(url, key, model)
+                            }.getOrDefault(emptyList())
+                            withContext(Dispatchers.Main) {
+                                detecting = false
+                                detectResults = results
+                                if (results.isEmpty()) error = "识别失败：请检查地址与 Key"
+                            }
+                        }
+                    }
+                }
+            }
+            detectResults.forEach { probe ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(WxPalette.insetSurface())
+                        .clickable {
+                            if (probe.ok) {
+                                endpoint = probe.label
+                                apiStyle = probe.style
+                                error = null
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (probe.ok) "✓" else "✗",
+                        fontSize = 14.sp,
+                        color = if (probe.ok) WxPalette.Primary else WxPalette.textTertiary(),
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "/" + probe.label,
+                            fontSize = 13.sp,
+                            color = WxPalette.textPrimary(),
+                        )
+                        Text(
+                            text = if (probe.ok) "可用，点击选用" else probe.message,
+                            fontSize = 11.sp,
+                            color = WxPalette.textTertiary(),
+                        )
+                    }
+                }
+            }
             AiInputField(
                 label = "API Key",
                 value = key,
