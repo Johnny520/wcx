@@ -49,6 +49,8 @@ object AiConfig {
     const val STYLE_RESPONSES = "responses"
     const val STYLE_ANTHROPIC = "anthropic"
     const val STYLE_GEMINI = "gemini"
+    /** Ollama 原生协议（POST /api/chat）：本地部署常用，不走 OpenAI 兼容层。 */
+    const val STYLE_OLLAMA = "ollama"
 
     /** URL 末尾加 # 表示「完全原样请求」，不做任何路径补全（自建网关/特殊端点用）。 */
     fun isRawEndpoint(raw: String): Boolean = raw.trim().endsWith("#")
@@ -366,6 +368,7 @@ object AiConfig {
 
     /** Gemini 原生协议默认 base（填到版本段即可，路径按模型自动拼）。 */
     const val DEFAULT_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
+    const val DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
     /**
      * 旧版本的分功能配置键，顺序与 [LEGACY_URL_KEYS] / [LEGACY_MODEL_KEYS] 对应。
@@ -479,9 +482,13 @@ object AiConfig {
             )
         }.getOrDefault(false)
 
-    /** 「配置齐全」的唯一判定：三个字段都非空。连通性另由 [status] 决定。 */
+    /**
+     * 「配置齐全」的唯一判定：地址与模型必有，Key 除本地 Ollama（默认不鉴权）外必有。
+     * 连通性另由 [status] 决定。
+     */
     private fun filled(url: String, key: String, model: String): Boolean =
-        url.isNotBlank() && key.isNotBlank() && model.isNotBlank()
+        url.isNotBlank() && model.isNotBlank() &&
+            (key.isNotBlank() || apiStyle == STYLE_OLLAMA)
 
     /**
      * 深度思考是否开启。它是请求参数，不参与「已激活」判定 ——
@@ -811,6 +818,49 @@ object AiConfig {
     }
 
     /**
+     * 按地址自动判断接口协议（只看地址本身，不看用户选了什么）：
+     * - generativelanguage.googleapis.com / 路径含 v1beta → Gemini 原生
+     * - api.anthropic.com / 路径以 /messages 结尾 → Anthropic Messages
+     * - 路径以 /responses 结尾 → OpenAI Responses
+     * - 端口 11434 / 路径含 /api/chat、/api/generate → Ollama 原生
+     * - 其余一律按 OpenAI Chat Completions
+     */
+    fun guessApiStyle(raw: String): String {
+        val lower = normalizeChatUrl(raw).lowercase()
+        if (lower.isEmpty()) return STYLE_CHAT
+        val host = hostOf(lower)
+        val path = lower.substringAfter("://", lower).substringAfter('/', "")
+        return when {
+            host.contains("generativelanguage.googleapis.com") -> STYLE_GEMINI
+            path.contains("v1beta") -> STYLE_GEMINI
+            host.contains("api.anthropic.com") -> STYLE_ANTHROPIC
+            lower.endsWith("/messages") -> STYLE_ANTHROPIC
+            lower.endsWith("/responses") -> STYLE_RESPONSES
+            path.contains("/api/chat") || path.contains("/api/generate") -> STYLE_OLLAMA
+            // 本地 Ollama：填 .../v1 说明用的是 OpenAI 兼容层，保持 chat；只填到端口才走原生
+            host.contains(":11434") && !path.startsWith("v1") -> STYLE_OLLAMA
+            else -> STYLE_CHAT
+        }
+    }
+
+    /** 按地址自动判断端点：用户把完整端点填进来时直接对上，否则返回「自动」。 */
+    fun guessEndpoint(raw: String): String {
+        val lower = normalizeChatUrl(raw).lowercase()
+        return when {
+            lower.endsWith("/chat/completions") -> ENDPOINT_CHAT
+            lower.endsWith("/responses") -> ENDPOINT_RESPONSES
+            lower.endsWith("/messages") -> "messages"
+            else -> ENDPOINT_AUTO
+        }
+    }
+
+    /** 取 host（含端口），用于服务商识别。 */
+    fun hostOf(url: String): String {
+        val afterScheme = url.trim().substringAfter("://", url.trim())
+        return afterScheme.substringBefore('/').substringAfter('@').lowercase()
+    }
+
+    /**
      * Gemini 原生协议地址：`{base}/models/{model}:generateContent`。
      * 用户直接填完整地址（含 `:generateContent` / `:streamGenerateContent`）时按原样使用。
      */
@@ -832,12 +882,16 @@ object AiConfig {
      *     最后回落到 base 本身（个别网关把 base 直接当 endpoint）
      */
     fun chatUrlCandidates(raw: String, style: String = STYLE_CHAT): List<String> {
-        // Gemini 原生协议路径按模型拼，见 [buildGeminiUrl]；这里只做归一化直通。
-        if (style == STYLE_GEMINI) return listOf(normalizeChatUrl(raw))
-        // 末尾 # ：完全原样请求（不补 /chat/completions、不补 /v1）
+        // 末尾 # ：完全原样请求（不补 /chat/completions、不补 /v1）；优先于任何协议规则
         if (isRawEndpoint(raw)) {
             val exact = normalizeChatUrl(raw)
             return if (exact.isEmpty()) emptyList() else listOf(exact)
+        }
+        // Gemini 原生协议路径按模型拼，见 [buildGeminiUrl]；这里只做归一化直通。
+        if (style == STYLE_GEMINI) return listOf(normalizeChatUrl(raw))
+        // Ollama 原生协议固定 /api/chat，不走「端点后缀」那套（那是 OpenAI 兼容层用的）。
+        if (style == STYLE_OLLAMA) {
+            return defaultChatCandidates(normalizeChatUrl(raw.ifBlank { DEFAULT_OLLAMA_URL }), style)
         }
         val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
         if (base.isEmpty()) return emptyList()
@@ -859,6 +913,18 @@ object AiConfig {
 
     private fun defaultChatCandidates(base: String, style: String): List<String> {
         val lower = base.lowercase()
+        // Ollama 原生：POST {root}/api/chat（root 去掉可能被填进去的 /v1）
+        if (style == STYLE_OLLAMA) {
+            if (lower.endsWith("/api/chat")) return listOf(base)
+            if (lower.endsWith("/api/generate")) {
+                return listOf(base.dropLast("/api/generate".length) + "/api/chat")
+            }
+            val root = if (lower.endsWith("/v1")) base.dropLast("/v1".length).trimEnd('/') else base
+            val out = LinkedHashSet<String>()
+            out.add(root.trimEnd('/') + "/api/chat")
+            out.add(base)
+            return out.toList()
+        }
         // Anthropic Messages API：POST {base}/messages（base 通常已含 /v1）
         if (style == STYLE_ANTHROPIC) {
             if (lower.endsWith("/messages")) return listOf(base)
@@ -950,6 +1016,11 @@ object AiConfig {
         val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
         if (base.isEmpty()) return emptyList()
         val lower = base.lowercase()
+        // Ollama 原生：GET {root}/api/tags 返回 {"models":[{"name":"llama3.1:latest"}]}
+        if (apiStyle == STYLE_OLLAMA) {
+            val root = if (lower.endsWith("/v1")) base.dropLast("/v1".length) else base
+            return listOf(root.trimEnd('/') + "/api/tags")
+        }
         // Gemini 原生：GET {base}/models 返回 {"models":[{"name":"models/..."}]}
         if (apiStyle == STYLE_GEMINI) {
             return listOf(if (lower.endsWith("/models")) base else base.trimEnd('/') + "/models")
@@ -1039,7 +1110,7 @@ object AiConfig {
         val k = key.trim()
         val m = modelName.trim()
         if (u.isBlank()) return ProbeResult(false, "请填写 API 地址")
-        if (k.isBlank()) return ProbeResult(false, "请填写 API Key")
+        if (k.isBlank() && apiStyle != STYLE_OLLAMA) return ProbeResult(false, "请填写 API Key")
         if (m.isBlank()) return ProbeResult(false, "请填写模型名称")
 
         val models = fetchModels(u, k)
@@ -1079,6 +1150,8 @@ object AiConfig {
                 requestMethod = "GET"
                 if (apiStyle == STYLE_GEMINI) {
                     setRequestProperty("x-goog-api-key", key.trim())
+                } else if (apiStyle == STYLE_OLLAMA && key.isBlank()) {
+                    // 本地 Ollama 默认不鉴权：空 Key 时不发空 Bearer 头
                 } else {
                     setRequestProperty("Authorization", "Bearer ${key.trim()}")
                 }
@@ -1155,8 +1228,21 @@ object AiConfig {
         val responsesStyle = style == STYLE_RESPONSES
         val anthropicStyle = style == STYLE_ANTHROPIC
         val geminiStyle = style == STYLE_GEMINI
+        val ollamaStyle = style == STYLE_OLLAMA
         val probeUrl = if (geminiStyle) buildGeminiUrl(target, modelName) else target
-        val body = if (geminiStyle) {
+        val body = if (ollamaStyle) {
+            buildJsonObject {
+                put("model", modelName)
+                put("stream", false)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", "ping")
+                    })
+                })
+                put("options", buildJsonObject { put("num_predict", 1) })
+            }.toString()
+        } else if (geminiStyle) {
             buildJsonObject {
                 put("contents", buildJsonArray {
                     add(buildJsonObject {
@@ -1206,6 +1292,8 @@ object AiConfig {
                     setRequestProperty("anthropic-version", "2023-06-01")
                 } else if (geminiStyle) {
                     setRequestProperty("x-goog-api-key", key.trim())
+                } else if (ollamaStyle && key.isBlank()) {
+                    // 本地 Ollama 默认不鉴权：空 Key 时不发空 Bearer 头
                 } else {
                     setRequestProperty("Authorization", "Bearer ${key.trim()}")
                 }
@@ -1240,6 +1328,8 @@ object AiConfig {
                     val root = json.parseToJsonElement(response).jsonObject
                     if (responsesStyle) {
                         root["output"]?.jsonArray != null || root["status"] != null
+                    } else if (ollamaStyle) {
+                        root["message"]?.jsonObject != null
                     } else if (anthropicStyle) {
                         root["content"]?.jsonArray != null
                     } else {
@@ -1565,6 +1655,30 @@ object AiConfig {
         effort: ThinkingLevel?,
         style: String,
     ): String {
+        // Ollama 原生协议（/api/chat）：model + messages + options，stream 固定关闭
+        if (style == STYLE_OLLAMA) {
+            return buildJsonObject {
+                put("model", model)
+                put("stream", false)
+                put("messages", buildJsonArray {
+                    messages.forEach { message ->
+                        add(buildJsonObject {
+                            put("role", message.role)
+                            put("content", message.content.orEmpty())
+                        })
+                    }
+                })
+                put("options", buildJsonObject {
+                    temperature?.let { put("temperature", it) }
+                    if (maxTokens > 0) put("num_predict", maxTokens)
+                    topP?.let { put("top_p", it) }
+                    seed?.let { put("seed", it) }
+                    val stops = stopSequences
+                    if (stops.isNotEmpty()) put("stop", buildJsonArray { stops.forEach { add(it) } })
+                })
+                if (jsonMode) put("format", "json")
+            }.toString()
+        }
         // Gemini 原生协议：contents[].parts[].text + generationConfig
         if (style == STYLE_GEMINI) {
             val sys = messages.filter { it.role == "system" }
@@ -1753,6 +1867,8 @@ object AiConfig {
                 } else if (apiStyle == STYLE_GEMINI) {
                     // Gemini 原生鉴权：x-goog-api-key（与官网 SDK 一致，避免把 key 放 URL 里）
                     setRequestProperty("x-goog-api-key", apiKey)
+                } else if (apiStyle == STYLE_OLLAMA && apiKey.isBlank()) {
+                    // 本地 Ollama 默认不鉴权：空 Key 时不发空 Bearer 头
                 } else {
                     setRequestProperty("Authorization", "Bearer $apiKey")
                 }
@@ -1790,8 +1906,17 @@ object AiConfig {
         if (style == STYLE_RESPONSES) return parseResponsesResponse(body)
         if (style == STYLE_ANTHROPIC) return parseAnthropicResponse(body)
         if (style == STYLE_GEMINI) return parseGeminiResponse(body)
+        if (style == STYLE_OLLAMA) return parseOllamaResponse(body)
         return parseChatResponse(body)
     }
+
+    /** Ollama 原生协议回复：{"message":{"content":"..."}}（stream=false 只有一条）。 */
+    private fun parseOllamaResponse(body: String): ParsedMessage? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val text = root["message"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return@runCatching null
+        ParsedMessage(text, emptyList(), root["done_reason"]?.jsonPrimitive?.contentOrNull, null)
+    }.getOrNull()
 
     /** Gemini 原生协议回复：candidates[0].content.parts[].text 拼接。 */
     private fun parseGeminiResponse(body: String): ParsedMessage? = runCatching {

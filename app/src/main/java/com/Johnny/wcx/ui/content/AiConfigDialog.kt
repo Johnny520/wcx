@@ -52,6 +52,7 @@ import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.android.showToast
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -70,40 +71,108 @@ internal data class AiProviderPreset(
     val visionModel: String = "",
     val apiStyle: String = AiConfig.STYLE_CHAT,
     val endpoint: String = AiConfig.ENDPOINT_AUTO,
+    /** 用于从地址自动识别服务商：host 子串匹配，空列表表示不参与自动识别。 */
+    val hosts: List<String> = emptyList(),
+)
+
+/** 一种接口协议 + 它对应的默认端点。 */
+internal data class AiStyleOption(val label: String, val style: String, val endpoint: String)
+
+internal val STYLE_OPTIONS = listOf(
+    AiStyleOption("Chat Completions", AiConfig.STYLE_CHAT, AiConfig.ENDPOINT_CHAT),
+    AiStyleOption("Responses", AiConfig.STYLE_RESPONSES, AiConfig.ENDPOINT_RESPONSES),
+    AiStyleOption("Anthropic", AiConfig.STYLE_ANTHROPIC, "messages"),
+    AiStyleOption("Gemini", AiConfig.STYLE_GEMINI, AiConfig.ENDPOINT_AUTO),
+    AiStyleOption("Ollama", AiConfig.STYLE_OLLAMA, AiConfig.ENDPOINT_AUTO),
 )
 
 internal val AI_PROVIDER_PRESETS = listOf(
-    AiProviderPreset("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
-    AiProviderPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "gpt-4o"),
     AiProviderPreset(
-        "通义千问",
-        "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "qwen-plus",
-        "qwen-vl-max",
+        "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat",
+        hosts = listOf("api.deepseek.com"),
     ),
     AiProviderPreset(
-        "智谱GLM",
-        "https://open.bigmodel.cn/api/paas/v4",
-        "glm-4-flash",
-        "glm-4v",
+        "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "gpt-4o",
+        hosts = listOf("api.openai.com"),
     ),
-    AiProviderPreset("Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
-    AiProviderPreset("硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
-    AiProviderPreset("本地Ollama", "http://127.0.0.1:11434/v1", "llama3.1"),
     AiProviderPreset(
-        "Anthropic",
-        "https://api.anthropic.com/v1",
-        "claude-3-5-sonnet-latest",
+        "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "qwen-vl-max",
+        hosts = listOf("dashscope.aliyuncs.com"),
+    ),
+    AiProviderPreset(
+        "智谱GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "glm-4v",
+        hosts = listOf("open.bigmodel.cn"),
+    ),
+    AiProviderPreset(
+        "Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k",
+        hosts = listOf("api.moonshot.cn"),
+    ),
+    AiProviderPreset(
+        "硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3",
+        hosts = listOf("api.siliconflow.cn"),
+    ),
+    AiProviderPreset(
+        "豆包", "https://ark.cn-beijing.volces.com/api/v3", "",
+        hosts = listOf("volces.com"),
+    ),
+    AiProviderPreset(
+        "腾讯混元", "https://api.hunyuan.cloud.tencent.com/v1", "hunyuan-turbos-latest",
+        hosts = listOf("api.hunyuan.cloud.tencent.com"),
+    ),
+    AiProviderPreset(
+        "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini",
+        hosts = listOf("openrouter.ai"),
+    ),
+    AiProviderPreset(
+        "Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile",
+        hosts = listOf("api.groq.com"),
+    ),
+    AiProviderPreset(
+        "Mistral", "https://api.mistral.ai/v1", "mistral-small-latest",
+        hosts = listOf("api.mistral.ai"),
+    ),
+    AiProviderPreset(
+        "xAI", "https://api.x.ai/v1", "grok-2-latest",
+        hosts = listOf("api.x.ai"),
+    ),
+    AiProviderPreset(
+        "MiniMax", "https://api.minimax.chat/v1", "MiniMax-Text-01",
+        hosts = listOf("api.minimax.chat"),
+    ),
+    AiProviderPreset(
+        "本地Ollama", "http://127.0.0.1:11434/v1", "llama3.1",
+        hosts = listOf("11434"),
+    ),
+    AiProviderPreset(
+        "Anthropic", "https://api.anthropic.com/v1", "claude-3-5-sonnet-latest",
         apiStyle = AiConfig.STYLE_ANTHROPIC,
         endpoint = "messages",
+        hosts = listOf("api.anthropic.com"),
     ),
     AiProviderPreset(
-        "Gemini",
-        "https://generativelanguage.googleapis.com/v1beta",
-        "gemini-2.0-flash",
+        "Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.0-flash",
         apiStyle = AiConfig.STYLE_GEMINI,
+        hosts = listOf("generativelanguage.googleapis.com"),
     ),
 )
+
+/** 模型 chip 默认最多显示多少个（超出折叠）。 */
+private const val MODEL_CHIP_LIMIT = 24
+
+private fun styleLabel(style: String): String = when (style) {
+    AiConfig.STYLE_RESPONSES -> "Responses"
+    AiConfig.STYLE_ANTHROPIC -> "Anthropic"
+    AiConfig.STYLE_GEMINI -> "Gemini"
+    AiConfig.STYLE_OLLAMA -> "Ollama"
+    else -> "Chat Completions"
+}
+
+private fun endpointLabel(endpoint: String): String = when (endpoint) {
+    AiConfig.ENDPOINT_CHAT -> "/chat/completions"
+    AiConfig.ENDPOINT_RESPONSES -> "/responses"
+    "messages" -> "/messages"
+    else -> "端点自动"
+}
 
 /** 面板顶部状态灯。 */
 private enum class PanelStatus(val label: String, val color: Color) {
@@ -180,6 +249,9 @@ fun AiConfigPanel(
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
     var modelsFailed by remember { mutableStateOf(false) }
     var loadingModels by remember { mutableStateOf(false) }
+    var showAllModels by remember { mutableStateOf(false) }
+    var autoNote by remember { mutableStateOf("") }
+    var lastAutoStamp by remember { mutableStateOf("") }
 
     var showKey by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
@@ -310,7 +382,8 @@ fun AiConfigPanel(
 
     fun fetchModels() {
         if (loadingModels) return
-        if (key.isBlank()) {
+        // 本地 Ollama 默认不鉴权，允许空 Key 读取模型列表
+        if (key.isBlank() && apiStyle != AiConfig.STYLE_OLLAMA) {
             modelsFailed = true
             return
         }
@@ -349,7 +422,7 @@ fun AiConfigPanel(
 
     fun runTest() {
         val k = key.trim()
-        if (k.isBlank()) {
+        if (k.isBlank() && apiStyle != AiConfig.STYLE_OLLAMA) {
             testResult = TestOutcome(false, "API Key 必须填写", 0, "")
             panelStatus = PanelStatus.FAIL
             return
@@ -381,13 +454,41 @@ fun AiConfigPanel(
         }
     }
 
+    /** 地址一变就自动识别服务商 / 协议 / 端点，识别不出来的保留「自定义 + Chat」。 */
+    fun autoDetect(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) {
+            autoNote = ""
+            return
+        }
+        // 末尾 # 是「原样请求」标记，参与判断前先去掉
+        val probe = text.removeSuffix("#").trim()
+        val style = AiConfig.guessApiStyle(probe)
+        val ep = AiConfig.guessEndpoint(probe)
+        apiStyle = style
+        endpoint = ep
+        val host = AiConfig.hostOf(probe)
+        val preset = AI_PROVIDER_PRESETS.firstOrNull { p ->
+            p.hosts.any { h -> h.isNotBlank() && host.contains(h) }
+        }
+        if (preset != null) {
+            provider = preset.label
+            if (model.isBlank()) model = preset.model
+        } else {
+            provider = "自定义"
+        }
+        autoNote = (preset?.label ?: "自定义") + " · " + styleLabel(style) + " · " + endpointLabel(ep)
+        detectResults = emptyList()
+    }
+
     fun applyPreset(preset: AiProviderPreset) {
         provider = preset.label
         url = preset.url
         apiStyle = preset.apiStyle
         endpoint = preset.endpoint
-        model = preset.model
+        if (preset.model.isNotBlank()) model = preset.model
         if (name.isBlank() || name == "默认配置") name = preset.label
+        autoNote = preset.label + " · " + styleLabel(preset.apiStyle) + " · " + endpointLabel(preset.endpoint)
         panelStatus = PanelStatus.UNSAVED
         testResult = null
     }
@@ -397,18 +498,51 @@ fun AiConfigPanel(
         AiConfigProfiles.saveFavoriteModels(favorites)
     }
 
-    // 打开时若能读模型就先读一次（只读、不消耗 token）
-    LaunchedEffect(Unit) {
-        if (seed.url.isNotBlank() && seed.apiKey.isNotBlank()) {
-            val result = withContext(Dispatchers.IO) { AiConfig.fetchModels(seed.url, seed.apiKey) }
-            if (result.ok && result.models.isNotEmpty()) models = result.models
+    // 地址 + Key 就绪后自动干活：先读模型（不消耗 token），需要时再探一次端点。
+    LaunchedEffect(url, key, apiStyle) {
+        val u = url.trim().removeSuffix("#").trim()
+        val k = key.trim()
+        if (u.isBlank()) return@LaunchedEffect
+        if (k.isBlank() && apiStyle != AiConfig.STYLE_OLLAMA) return@LaunchedEffect
+        val stamp = u + "|" + k + "|" + apiStyle
+        if (stamp == lastAutoStamp) return@LaunchedEffect
+        delay(1000)
+        lastAutoStamp = stamp
+        val loaded = withContext(Dispatchers.IO) { AiConfig.fetchModels(u, k) }
+        if (loaded.ok && loaded.models.isNotEmpty()) {
+            models = loaded.models
+            modelsFailed = false
+            if (model.isBlank()) model = loaded.models.first()
+        } else if (loaded.authFailure) {
+            modelsFailed = true
+        }
+        // 端点还靠「自动」且是 OpenAI 两套协议时，顺手探一次：哪种能用就换成哪种
+        if (endpoint == AiConfig.ENDPOINT_AUTO &&
+            (apiStyle == AiConfig.STYLE_CHAT || apiStyle == AiConfig.STYLE_RESPONSES)
+        ) {
+            val probeModel = model.trim().ifBlank { loaded.models.firstOrNull().orEmpty() }
+            val probes = withContext(Dispatchers.IO) { AiConfig.detectEndpoints(u, k, probeModel) }
+            if (probes.isNotEmpty()) {
+                detectResults = probes
+                val currentOk = probes.any { it.style == apiStyle && it.ok }
+                val other = probes.firstOrNull { it.ok && it.style != apiStyle }
+                if (!currentOk && other != null) {
+                    apiStyle = other.style
+                    endpoint = when (other.style) {
+                        AiConfig.STYLE_ANTHROPIC -> "messages"
+                        AiConfig.STYLE_RESPONSES -> AiConfig.ENDPOINT_RESPONSES
+                        else -> AiConfig.ENDPOINT_CHAT
+                    }
+                    autoNote = provider.ifBlank { "自定义" } + " · " + styleLabel(apiStyle) + " · 已按探测结果自动切换"
+                }
+            }
         }
     }
 
-    val suggestions = remember(models, favorites, model) {
-        val pool = (favorites + models).distinct()
-        if (model.isBlank()) pool.take(10)
-        else pool.filter { it.contains(model, ignoreCase = true) && it != model }.take(10)
+    // 读取到的模型全部保留（收藏置顶），点一下就填进输入框，列表不消失，方便连续切换。
+    val modelChips = remember(models, favorites) {
+        val fav = favorites.filter { it.isNotBlank() }
+        (fav + models.filter { !fav.contains(it) }).distinct()
     }
 
     Column(
@@ -522,34 +656,21 @@ fun AiConfigPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CfgChip("Chat Completions", apiStyle == AiConfig.STYLE_CHAT) {
-                apiStyle = AiConfig.STYLE_CHAT
-                if (endpoint == AiConfig.ENDPOINT_RESPONSES || endpoint == "messages") {
-                    endpoint = AiConfig.ENDPOINT_CHAT
+            STYLE_OPTIONS.forEach { option ->
+                CfgChip(option.label, apiStyle == option.style) {
+                    apiStyle = option.style
+                    endpoint = option.endpoint
+                    autoNote = provider.ifBlank { "自定义" } + " · " +
+                        styleLabel(option.style) + " · " + endpointLabel(option.endpoint)
+                    panelStatus = PanelStatus.UNSAVED
                 }
-                panelStatus = PanelStatus.UNSAVED
-            }
-            CfgChip("Responses", apiStyle == AiConfig.STYLE_RESPONSES) {
-                apiStyle = AiConfig.STYLE_RESPONSES
-                endpoint = AiConfig.ENDPOINT_RESPONSES
-                panelStatus = PanelStatus.UNSAVED
-            }
-            CfgChip("Anthropic", apiStyle == AiConfig.STYLE_ANTHROPIC) {
-                apiStyle = AiConfig.STYLE_ANTHROPIC
-                endpoint = "messages"
-                panelStatus = PanelStatus.UNSAVED
-            }
-            CfgChip("Gemini", apiStyle == AiConfig.STYLE_GEMINI) {
-                apiStyle = AiConfig.STYLE_GEMINI
-                // Gemini 原生协议没有端点选择：地址填到 /v1beta，路径按模型自动拼
-                endpoint = AiConfig.ENDPOINT_AUTO
-                panelStatus = PanelStatus.UNSAVED
             }
         }
         Text(
-            "切换协议会自动预置对应默认端点（Responses → /responses，Anthropic → /messages，Gemini 按模型拼路径）。",
+            if (autoNote.isNotBlank()) "已自动识别：$autoNote（仍会自动，也可直接点上面的卡片改）"
+            else "填地址后会自动识别服务商、协议与端点；也可直接点选，共 5 种协议。",
             fontSize = 11.sp,
-            color = WxPalette.textTertiary(),
+            color = if (autoNote.isNotBlank()) WxPalette.Ok else WxPalette.textTertiary(),
         )
 
         // ── 连接凭证 ─────────────────────────────────────────
@@ -559,7 +680,7 @@ fun AiConfigPanel(
                 label = "API 基础地址",
                 value = url,
                 placeholder = "https://api.example.com/v1",
-                onChange = { url = it; touch() },
+                onChange = { url = it; touch(); autoDetect(it) },
             )
             Text(
                 "填到 /v1 即可，路径自动补全；末尾加 # 表示完全按原文请求（不补任何路径）。",
@@ -567,6 +688,14 @@ fun AiConfigPanel(
                 color = WxPalette.textTertiary(),
                 modifier = Modifier.padding(start = 2.dp, top = 2.dp),
             )
+            if (autoNote.isNotBlank()) {
+                Text(
+                    "识别：$autoNote",
+                    fontSize = 11.sp,
+                    color = WxPalette.Ok,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
             Spacer(Modifier.size(6.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -600,6 +729,14 @@ fun AiConfigPanel(
             Spacer(Modifier.size(6.dp))
 
             Text("端点", fontSize = 12.sp, color = WxPalette.textSecondary())
+            if (apiStyle == AiConfig.STYLE_GEMINI || apiStyle == AiConfig.STYLE_OLLAMA) {
+                Text(
+                    if (apiStyle == AiConfig.STYLE_GEMINI) "Gemini 路径按模型自动拼（{base}/models/{model}:generateContent），无需选择。"
+                    else "Ollama 固定使用 /api/chat，无需选择端点。",
+                    fontSize = 11.sp,
+                    color = WxPalette.textTertiary(),
+                )
+            } else {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -665,6 +802,7 @@ fun AiConfigPanel(
                     color = WxPalette.textTertiary(),
                 )
             }
+            }
         }
 
         // ── 模型 ─────────────────────────────────────────────
@@ -696,12 +834,27 @@ fun AiConfigPanel(
                     color = Color(0xFFB58B00),
                 )
             }
-            if (suggestions.isNotEmpty()) {
+            if (modelChips.isNotEmpty()) {
+                Spacer(Modifier.size(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "可选模型（点一下填入，可连续切换）",
+                        fontSize = 11.sp,
+                        color = WxPalette.textTertiary(),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (modelChips.size > MODEL_CHIP_LIMIT) {
+                        CfgTextAction(if (showAllModels) "收起" else "全部 ${modelChips.size} 个", true) {
+                            showAllModels = !showAllModels
+                        }
+                    }
+                }
+                val shownModels = if (showAllModels) modelChips else modelChips.take(MODEL_CHIP_LIMIT)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    suggestions.forEach { m ->
+                    shownModels.forEach { m ->
                         CfgChip(
                             label = if (favorites.contains(m)) "★ $m" else m,
                             selected = m == model,
