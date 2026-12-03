@@ -250,7 +250,7 @@ fun AiConfigPanel(
                 onChange = { url = it; error = null },
             )
             Text(
-                text = "和 DeepSeek、Cherry Studio、ChatBox 一样：填 base 地址（如 https://xxx/v1）就行，/chat/completions 会自动补；填完整地址也照样用。",
+                text = "填 base 地址（如 https://xxx/v1）就行，路径会自动补；填完整地址也照样用。想完全原样请求（不补任何路径），地址末尾加个 # 。",
                 fontSize = 11.sp,
                 color = WxPalette.textTertiary(),
                 modifier = Modifier.padding(start = 2.dp, top = 2.dp),
@@ -270,6 +270,10 @@ fun AiConfigPanel(
                 }
                 CfgChip("Responses API", apiStyle == AiConfig.STYLE_RESPONSES) {
                     apiStyle = AiConfig.STYLE_RESPONSES
+                }
+                CfgChip("Anthropic", apiStyle == AiConfig.STYLE_ANTHROPIC) {
+                    apiStyle = AiConfig.STYLE_ANTHROPIC
+                    endpoint = "messages"
                 }
             }
             AiInputField(
@@ -298,6 +302,10 @@ fun AiConfigPanel(
                 CfgChip("/responses", endpoint == AiConfig.ENDPOINT_RESPONSES) {
                     endpoint = AiConfig.ENDPOINT_RESPONSES
                     apiStyle = AiConfig.STYLE_RESPONSES
+                }
+                CfgChip("/messages", endpoint == "messages") {
+                    endpoint = "messages"
+                    apiStyle = AiConfig.STYLE_ANTHROPIC
                 }
                 CfgChip(if (detecting) "识别中…" else "自动识别", false) {
                     if (!detecting) {

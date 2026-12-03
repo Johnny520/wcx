@@ -46,6 +46,11 @@ object AiConfig {
     const val KEY_API_STYLE = "ai_global_api_style"
     const val STYLE_CHAT = "chat"
     const val STYLE_RESPONSES = "responses"
+    const val STYLE_ANTHROPIC = "anthropic"
+    const val STYLE_GEMINI = "gemini"
+
+    /** URL 末尾加 # 表示「完全原样请求」，不做任何路径补全（自建网关/特殊端点用）。 */
+    fun isRawEndpoint(raw: String): Boolean = raw.trim().endsWith("#")
 
     /** 额外请求头：每行 `Name: Value`。中转站/网关常要 x-api-key、X-Token 之类的自定义头。 */
     const val KEY_EXTRA_HEADERS = "ai_global_extra_headers"
@@ -634,7 +639,7 @@ object AiConfig {
     }
 
     fun normalizeChatUrl(raw: String): String {
-        var trimmed = raw.trim()
+        var trimmed = raw.trim().removeSuffix("#").trim()
         if (trimmed.isEmpty()) return ""
         if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) {
             trimmed = "https://$trimmed"
@@ -654,6 +659,11 @@ object AiConfig {
      *     最后回落到 base 本身（个别网关把 base 直接当 endpoint）
      */
     fun chatUrlCandidates(raw: String, style: String = STYLE_CHAT): List<String> {
+        // 末尾 # ：完全原样请求（不补 /chat/completions、不补 /v1）
+        if (isRawEndpoint(raw)) {
+            val exact = normalizeChatUrl(raw)
+            return if (exact.isEmpty()) emptyList() else listOf(exact)
+        }
         val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
         if (base.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
@@ -674,6 +684,15 @@ object AiConfig {
 
     private fun defaultChatCandidates(base: String, style: String): List<String> {
         val lower = base.lowercase()
+        // Anthropic Messages API：POST {base}/messages（base 通常已含 /v1）
+        if (style == STYLE_ANTHROPIC) {
+            if (lower.endsWith("/messages")) return listOf(base)
+            val out = LinkedHashSet<String>()
+            out.add("$base/messages")
+            if (!VERSION_SEGMENT.matches(base.substringAfterLast('/'))) out.add("$base/v1/messages")
+            out.add(base)
+            return out.toList()
+        }
         // Responses API（/v1/responses）：部分中转站已弃用 chat/completions，只提供这个端点。
         if (style == STYLE_RESPONSES) {
             if (lower.endsWith("/responses")) return listOf(base)
@@ -722,6 +741,7 @@ object AiConfig {
         val combos = listOf(
             Triple("/chat/completions", STYLE_CHAT, ENDPOINT_CHAT),
             Triple("/responses", STYLE_RESPONSES, ENDPOINT_RESPONSES),
+            Triple("/messages", STYLE_ANTHROPIC, "messages"),
         )
         return combos.map { (path, style, label) ->
             val lower = base.lowercase()
@@ -730,6 +750,12 @@ object AiConfig {
                 lower.endsWith("/chat/completions") && path == "/responses" ->
                     base.dropLast("/chat/completions".length) + path
                 lower.endsWith("/responses") && path == "/chat/completions" ->
+                    base.dropLast("/responses".length) + path
+                lower.endsWith("/messages") && path != "/messages" ->
+                    base.dropLast("/messages".length) + path
+                lower.endsWith("/chat/completions") && path == "/messages" ->
+                    base.dropLast("/chat/completions".length) + path
+                lower.endsWith("/responses") && path == "/messages" ->
                     base.dropLast("/responses".length) + path
                 else -> base + path
             }
@@ -936,11 +962,23 @@ object AiConfig {
         style: String = apiStyle,
     ): ProbeResult {
         val responsesStyle = style == STYLE_RESPONSES
+        val anthropicStyle = style == STYLE_ANTHROPIC
         val body = if (responsesStyle) {
             buildJsonObject {
                 put("model", modelName)
                 put("input", "ping")
                 put("max_output_tokens", 16)
+            }.toString()
+        } else if (anthropicStyle) {
+            buildJsonObject {
+                put("model", modelName)
+                put("max_tokens", 1)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", "ping")
+                    })
+                })
             }.toString()
         } else {
             buildJsonObject {
@@ -961,7 +999,12 @@ object AiConfig {
             connection = (URL(target).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                if (anthropicStyle) {
+                    setRequestProperty("x-api-key", key.trim())
+                    setRequestProperty("anthropic-version", "2023-06-01")
+                } else {
+                    setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                }
                 extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 doOutput = true
                 connectTimeout = 15_000
@@ -993,6 +1036,8 @@ object AiConfig {
                     val root = json.parseToJsonElement(response).jsonObject
                     if (responsesStyle) {
                         root["output"]?.jsonArray != null || root["status"] != null
+                    } else if (anthropicStyle) {
+                        root["content"]?.jsonArray != null
                     } else {
                         root["choices"]?.jsonArray?.isNotEmpty() == true
                     }
@@ -1295,6 +1340,26 @@ object AiConfig {
                 put("temperature", temperature)
             }.toString()
         }
+        // Anthropic Messages API：system 单独字段，max_tokens 必填
+        if (style == STYLE_ANTHROPIC) {
+            return buildJsonObject {
+                put("model", model)
+                put("max_tokens", if (maxTokens > 0) maxTokens else 4096)
+                val systemText = messages.filter { it.role == "system" }
+                    .joinToString("\n") { it.content.orEmpty() }
+                    .trim()
+                if (systemText.isNotEmpty()) put("system", systemText)
+                put("messages", buildJsonArray {
+                    messages.filter { it.role != "system" }.forEach { message ->
+                        add(buildJsonObject {
+                            put("role", message.role)
+                            put("content", message.content.orEmpty())
+                        })
+                    }
+                })
+                put("temperature", temperature)
+            }.toString()
+        }
         return buildJsonObject {
         put("model", model)
         put("messages", buildJsonArray {
@@ -1353,7 +1418,8 @@ object AiConfig {
         }
         // 独立下发：`thinking=false` 但带 reasoning_effort 是 OpenAI 系的唯一可用形态。
         effort?.let { put("reasoning_effort", it.id) }
-    }.toString()
+        }.toString()
+    }
 
     private class HttpResponse(val code: Int, val body: String)
 
@@ -1367,8 +1433,6 @@ object AiConfig {
      * 2xx 分支不包 `runCatching`：读流失败属于网络错误，应该抛给调用方转成文案，
      * 吞成空串会被当成「服务端返回空」。
      */
-    }
-
     private fun readBody(connection: HttpURLConnection, code: Int): String =
         if (code in 200..299) {
             connection.inputStream.bufferedReader().use { it.readText() }
@@ -1384,7 +1448,13 @@ object AiConfig {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (apiStyle == STYLE_ANTHROPIC) {
+                    // Anthropic 官方鉴权：x-api-key + anthropic-version
+                    setRequestProperty("x-api-key", apiKey)
+                    setRequestProperty("anthropic-version", "2023-06-01")
+                } else {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
                 // 用户自定义请求头（中转站/网关常要 x-api-key、X-Token 等）：放在最后，可覆盖默认值
                 extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 doOutput = true
@@ -1416,8 +1486,24 @@ object AiConfig {
      */
     private fun parseResponse(body: String, style: String = STYLE_CHAT): ParsedMessage? {
         if (style == STYLE_RESPONSES) return parseResponsesResponse(body)
+        if (style == STYLE_ANTHROPIC) return parseAnthropicResponse(body)
         return parseChatResponse(body)
     }
+
+    /** Anthropic Messages 的回复：content[] 里 type=text 的 text 拼接。 */
+    private fun parseAnthropicResponse(body: String): ParsedMessage? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val parts = root["content"]?.jsonArray ?: return@runCatching null
+        val text = StringBuilder()
+        parts.forEach { part ->
+            val obj = part.jsonObject
+            if (obj["type"]?.jsonPrimitive?.contentOrNull == "text") {
+                obj["text"]?.jsonPrimitive?.contentOrNull?.let { text.append(it) }
+            }
+        }
+        val result = text.toString().trim().takeIf { it.isNotEmpty() } ?: return@runCatching null
+        ParsedMessage(result, emptyList(), root["stop_reason"]?.jsonPrimitive?.contentOrNull, null)
+    }.getOrNull()
 
     /** Responses API 的回复：output[].content[] 里 type=output_text 的 text 拼接。 */
     private fun parseResponsesResponse(body: String): ParsedMessage? = runCatching {
