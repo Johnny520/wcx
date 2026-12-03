@@ -76,9 +76,9 @@ internal data class AiProviderPreset(
 )
 
 /** 一种接口协议 + 它对应的默认端点。 */
-internal data class AiStyleOption(val label: String, val style: String, val endpoint: String)
+private data class AiStyleOption(val label: String, val style: String, val endpoint: String)
 
-internal val STYLE_OPTIONS = listOf(
+private val STYLE_OPTIONS = listOf(
     AiStyleOption("Chat Completions", AiConfig.STYLE_CHAT, AiConfig.ENDPOINT_CHAT),
     AiStyleOption("Responses", AiConfig.STYLE_RESPONSES, AiConfig.ENDPOINT_RESPONSES),
     AiStyleOption("Anthropic", AiConfig.STYLE_ANTHROPIC, "messages"),
