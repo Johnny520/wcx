@@ -31,7 +31,6 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.cache.DexCacheManager
 import com.Johnny.wcx.dexkit.resolution.resolveAllDex
 import com.Johnny.wcx.features.core.BaseFeature
-import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.copyToClipboard
 import com.Johnny.wcx.utils.android.showToast
@@ -47,6 +46,7 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.luckypray.dexkit.DexKitBridge
@@ -188,7 +188,7 @@ fun DexResolver(
                         outdatedItems.forEach { item ->
                             val name = (item as? BaseFeature)?.displayName ?: return@forEach
                             if (name !in succeededNames) return@forEach
-                            runCatching { (item as? Feature)?.startup() }
+                            runCatching { (item as? BaseFeature)?.startup() }
                                 .onSuccess { count++ }
                                 .onFailure { WeLogger.e(TAG, "startup after resolve failed: " + name, it) }
                         }
