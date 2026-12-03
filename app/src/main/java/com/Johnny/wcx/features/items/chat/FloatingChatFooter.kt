@@ -180,6 +180,26 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex {
         WeLogger.d(TAG, "applied side margins: side=${sideMarginDp}dp")
     }
 
+    /**
+     * 微信在键盘弹出/面板切换时会重建 footer 的 LayoutParams，之前只在 onAttachedToWindow
+     * 设置一次的左右边距会被清掉，看起来就「不是悬浮卡片」了。每帧比对一次，丢了就补回。
+     */
+    private fun ensureSideMargins(footer: ChatFooter) {
+        runCatching {
+            val lp = footer.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            val sideMarginPx = (sideMarginDp * footer.resources.displayMetrics.density).toInt()
+            if (lp.leftMargin == sideMarginPx && lp.rightMargin == sideMarginPx) return
+            applySideMargins(footer)
+        }
+    }
+
+    /** 圆角裁剪/描边属性同样可能被宿主重置，丢失时重新应用。 */
+    private fun ensureDrawingStyle(footer: ChatFooter) {
+        runCatching {
+            if (!footer.clipToOutline) applyDrawingStyle(footer)
+        }
+    }
+
     /** footer → 我们上一次写进去的 translationY（用来区分「微信改过」和「还是我们写的」）。 */
     private val appliedShift = java.util.WeakHashMap<ChatFooter, Float>()
 
@@ -236,7 +256,11 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex {
         runCatching {
             val observer = footer.viewTreeObserver
             val preDraw = ViewTreeObserver.OnPreDrawListener {
-                if (footer.isAttachedToWindow) applyBottomGap(footer)
+                if (footer.isAttachedToWindow) {
+                    applyBottomGap(footer)
+                    ensureSideMargins(footer)
+                    ensureDrawingStyle(footer)
+                }
                 true
             }
             val onLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
