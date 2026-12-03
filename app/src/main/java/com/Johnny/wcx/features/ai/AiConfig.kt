@@ -135,6 +135,80 @@ object AiConfig {
     var lastRawBody: String = ""
         private set
 
+    // ── 采样微调（对齐市面客户端：top_p / seed / 停止词 / JSON 模式 / 惩罚） ──
+    const val KEY_TOP_P = "ai_global_top_p"
+    const val KEY_SEED = "ai_global_seed"
+    const val KEY_STOP = "ai_global_stop"
+    const val KEY_JSON_MODE = "ai_global_json_mode"
+    const val KEY_PRESENCE_PENALTY = "ai_global_presence_penalty"
+    const val KEY_FREQUENCY_PENALTY = "ai_global_frequency_penalty"
+
+    /** top_p（0~1，空 = 不传）。 */
+    val topP: Double?
+        get() = readString(KEY_TOP_P).trim().toDoubleOrNull()?.takeIf { it in 0.0..1.0 }
+
+    fun setTopP(value: Double?) {
+        if (!prefsAvailable) return
+        runCatching {
+            if (value == null) WePrefs.remove(KEY_TOP_P)
+            else WePrefs.putString(KEY_TOP_P, value.coerceIn(0.0, 1.0).toString())
+        }
+    }
+
+    /** seed（随机种子，空 = 不传）。 */
+    val seed: Int?
+        get() = readString(KEY_SEED).trim().toIntOrNull()?.takeIf { it >= 0 }
+
+    fun setSeed(value: Int?) {
+        if (!prefsAvailable) return
+        runCatching {
+            if (value == null) WePrefs.remove(KEY_SEED)
+            else WePrefs.putString(KEY_SEED, value.coerceIn(0, Int.MAX_VALUE).toString())
+        }
+    }
+
+    /** 停止词（逗号分隔，最多 4 个）。 */
+    val stopSequences: List<String>
+        get() = readString(KEY_STOP).split(',', '，')
+            .map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+
+    fun setStopSequences(raw: String) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putString(KEY_STOP, raw) }
+    }
+
+    /** JSON 模式：请求体带 response_format={"type":"json_object"}（仅部分 OpenAI 兼容服务支持）。 */
+    val jsonMode: Boolean
+        get() = runCatching { WePrefs.getBoolOrDef(KEY_JSON_MODE, false) }.getOrDefault(false)
+
+    fun setJsonMode(enabled: Boolean) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putBool(KEY_JSON_MODE, enabled) }
+    }
+
+    /** presence_penalty / frequency_penalty（-2~2，空 = 不传）。 */
+    val presencePenalty: Double?
+        get() = readString(KEY_PRESENCE_PENALTY).trim().toDoubleOrNull()?.takeIf { it in -2.0..2.0 }
+
+    fun setPresencePenalty(value: Double?) {
+        if (!prefsAvailable) return
+        runCatching {
+            if (value == null) WePrefs.remove(KEY_PRESENCE_PENALTY)
+            else WePrefs.putString(KEY_PRESENCE_PENALTY, value.coerceIn(-2.0, 2.0).toString())
+        }
+    }
+
+    val frequencyPenalty: Double?
+        get() = readString(KEY_FREQUENCY_PENALTY).trim().toDoubleOrNull()?.takeIf { it in -2.0..2.0 }
+
+    fun setFrequencyPenalty(value: Double?) {
+        if (!prefsAvailable) return
+        runCatching {
+            if (value == null) WePrefs.remove(KEY_FREQUENCY_PENALTY)
+            else WePrefs.putString(KEY_FREQUENCY_PENALTY, value.coerceIn(-2.0, 2.0).toString())
+        }
+    }
+
     val streamEnabled: Boolean
         get() = runCatching { WePrefs.getBoolOrDef(KEY_STREAM, false) }.getOrDefault(false)
 
@@ -288,6 +362,9 @@ object AiConfig {
 
     const val DEFAULT_URL = "https://api.deepseek.com/chat/completions"
     const val DEFAULT_MODEL = "deepseek-chat"
+
+    /** Gemini 原生协议默认 base（填到版本段即可，路径按模型自动拼）。 */
+    const val DEFAULT_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
 
     /**
      * 旧版本的分功能配置键，顺序与 [LEGACY_URL_KEYS] / [LEGACY_MODEL_KEYS] 对应。
@@ -733,6 +810,17 @@ object AiConfig {
     }
 
     /**
+     * Gemini 原生协议地址：`{base}/models/{model}:generateContent`。
+     * 用户直接填完整地址（含 `:generateContent` / `:streamGenerateContent`）时按原样使用。
+     */
+    private fun buildGeminiUrl(raw: String, model: String): String {
+        val base = normalizeChatUrl(raw).trimEnd('/')
+        if (base.contains(":generateContent") || base.contains(":streamGenerateContent")) return base
+        val m = model.trim().ifBlank { DEFAULT_MODEL }
+        return "$base/models/$m:generateContent"
+    }
+
+    /**
      * 实际请求用的候选地址，与市面客户端（DeepSeek 官方、Cherry Studio、NextChat、ChatBox、
      * 各类中转站）的规则一致：**用户填的是 base 地址，客户端按 OpenAI 规范补 /chat/completions**。
      *
@@ -743,6 +831,8 @@ object AiConfig {
      *     最后回落到 base 本身（个别网关把 base 直接当 endpoint）
      */
     fun chatUrlCandidates(raw: String, style: String = STYLE_CHAT): List<String> {
+        // Gemini 原生协议路径按模型拼，见 [buildGeminiUrl]；这里只做归一化直通。
+        if (style == STYLE_GEMINI) return listOf(normalizeChatUrl(raw))
         // 末尾 # ：完全原样请求（不补 /chat/completions、不补 /v1）
         if (isRawEndpoint(raw)) {
             val exact = normalizeChatUrl(raw)
@@ -859,6 +949,10 @@ object AiConfig {
         val base = normalizeChatUrl(raw.ifBlank { DEFAULT_URL })
         if (base.isEmpty()) return emptyList()
         val lower = base.lowercase()
+        // Gemini 原生：GET {base}/models 返回 {"models":[{"name":"models/..."}]}
+        if (apiStyle == STYLE_GEMINI) {
+            return listOf(if (lower.endsWith("/models")) base else base.trimEnd('/') + "/models")
+        }
         if (lower.endsWith("/models")) return listOf(base)
         if (lower.endsWith("/chat/completions")) {
             return listOf(base.dropLast("/chat/completions".length) + "/models")
@@ -982,7 +1076,11 @@ object AiConfig {
         return try {
             connection = (URL(target).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                if (apiStyle == STYLE_GEMINI) {
+                    setRequestProperty("x-goog-api-key", key.trim())
+                } else {
+                    setRequestProperty("Authorization", "Bearer ${key.trim()}")
+                }
                 extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                 connectTimeout = 15_000
                 readTimeout = 15_000
@@ -1012,8 +1110,16 @@ object AiConfig {
     }
 
     private fun parseModelIds(body: String): List<String> = runCatching {
-        val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray
-            ?: return emptyList()
+        val root = json.parseToJsonElement(body).jsonObject
+        // Gemini 原生格式：{"models":[{"name":"models/gemini-2.0-flash"}]}
+        val gemini = root["models"]?.jsonArray
+        if (gemini != null) {
+            return gemini.mapNotNull { item ->
+                item.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.removePrefix("models/")?.takeIf { it.isNotEmpty() }
+            }.distinct()
+        }
+        val data = root["data"]?.jsonArray ?: return emptyList()
         data.mapNotNull { item ->
             item.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?.takeIf { it.isNotEmpty() }
@@ -1047,7 +1153,19 @@ object AiConfig {
     ): ProbeResult {
         val responsesStyle = style == STYLE_RESPONSES
         val anthropicStyle = style == STYLE_ANTHROPIC
-        val body = if (responsesStyle) {
+        val geminiStyle = style == STYLE_GEMINI
+        val probeUrl = if (geminiStyle) buildGeminiUrl(target, modelName) else target
+        val body = if (geminiStyle) {
+            buildJsonObject {
+                put("contents", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("parts", buildJsonArray { add(buildJsonObject { put("text", "ping") }) })
+                    })
+                })
+                put("generationConfig", buildJsonObject { put("maxOutputTokens", 1) })
+            }.toString()
+        } else if (responsesStyle) {
             buildJsonObject {
                 put("model", modelName)
                 put("input", "ping")
@@ -1079,12 +1197,14 @@ object AiConfig {
 
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(target).openConnection() as HttpURLConnection).apply {
+            connection = (URL(probeUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 if (anthropicStyle) {
                     setRequestProperty("x-api-key", key.trim())
                     setRequestProperty("anthropic-version", "2023-06-01")
+                } else if (geminiStyle) {
+                    setRequestProperty("x-goog-api-key", key.trim())
                 } else {
                     setRequestProperty("Authorization", "Bearer ${key.trim()}")
                 }
@@ -1247,7 +1367,11 @@ object AiConfig {
         } else {
             messages
         }
-        val candidateUrls = chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL }, style)
+        val candidateUrls = if (style == STYLE_GEMINI) {
+            listOf(buildGeminiUrl(rawUrl.ifBlank { DEFAULT_GEMINI_URL }, model))
+        } else {
+            chatUrlCandidates(rawUrl.ifBlank { DEFAULT_URL }, style)
+        }
         val requestUrl = candidateUrls.firstOrNull() ?: chatUrl
         val timeoutSeconds = readTimeoutMs / 1000
 
@@ -1440,6 +1564,36 @@ object AiConfig {
         effort: ThinkingLevel?,
         style: String,
     ): String {
+        // Gemini 原生协议：contents[].parts[].text + generationConfig
+        if (style == STYLE_GEMINI) {
+            val sys = messages.filter { it.role == "system" }
+                .joinToString("\n") { it.content.orEmpty() }
+            return buildJsonObject {
+                if (sys.isNotBlank()) {
+                    put("systemInstruction", buildJsonObject {
+                        put("parts", buildJsonArray { add(buildJsonObject { put("text", sys) }) })
+                    })
+                }
+                put("contents", buildJsonArray {
+                    messages.filter { it.role != "system" }.forEach { message ->
+                        add(buildJsonObject {
+                            put("role", if (message.role == "assistant") "model" else "user")
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", message.content.orEmpty()) })
+                            })
+                        })
+                    }
+                })
+                put("generationConfig", buildJsonObject {
+                    temperature?.let { put("temperature", it) }
+                    if (maxTokens > 0) put("maxOutputTokens", maxTokens)
+                    topP?.let { put("topP", it) }
+                    seed?.let { put("seed", it) }
+                    val stops = stopSequences
+                    if (stops.isNotEmpty()) put("stopSequences", buildJsonArray { stops.forEach { add(it) } })
+                })
+            }.toString()
+        }
         // Responses API（/v1/responses）：input 数组 + max_output_tokens；不带 tools（该协议工具调用格式不同）
         if (style == STYLE_RESPONSES) {
             return buildJsonObject {
@@ -1534,6 +1688,13 @@ object AiConfig {
         }
         // 独立下发：`thinking=false` 但带 reasoning_effort 是 OpenAI 系的唯一可用形态。
         effort?.let { put("reasoning_effort", it.id) }
+        topP?.let { put("top_p", it) }
+        seed?.let { put("seed", it) }
+        val stops = stopSequences
+        if (stops.isNotEmpty()) put("stop", buildJsonArray { stops.forEach { add(it) } })
+        if (jsonMode) put("response_format", buildJsonObject { put("type", "json_object") })
+        presencePenalty?.let { put("presence_penalty", it) }
+        frequencyPenalty?.let { put("frequency_penalty", it) }
         }.toString()
     }
 
@@ -1588,6 +1749,9 @@ object AiConfig {
                     // Anthropic 官方鉴权：x-api-key + anthropic-version
                     setRequestProperty("x-api-key", apiKey)
                     setRequestProperty("anthropic-version", "2023-06-01")
+                } else if (apiStyle == STYLE_GEMINI) {
+                    // Gemini 原生鉴权：x-goog-api-key（与官网 SDK 一致，避免把 key 放 URL 里）
+                    setRequestProperty("x-goog-api-key", apiKey)
                 } else {
                     setRequestProperty("Authorization", "Bearer $apiKey")
                 }
@@ -1624,8 +1788,23 @@ object AiConfig {
     private fun parseResponse(body: String, style: String = STYLE_CHAT): ParsedMessage? {
         if (style == STYLE_RESPONSES) return parseResponsesResponse(body)
         if (style == STYLE_ANTHROPIC) return parseAnthropicResponse(body)
+        if (style == STYLE_GEMINI) return parseGeminiResponse(body)
         return parseChatResponse(body)
     }
+
+    /** Gemini 原生协议回复：candidates[0].content.parts[].text 拼接。 */
+    private fun parseGeminiResponse(body: String): ParsedMessage? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val cand = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?: return@runCatching null
+        val parts = cand["content"]?.jsonObject?.get("parts")?.jsonArray
+            ?: return@runCatching null
+        val text = parts.mapNotNull { part ->
+            part.jsonObject["text"]?.jsonPrimitive?.contentOrNull
+        }.joinToString("").trim().takeIf { it.isNotEmpty() }
+            ?: return@runCatching null
+        ParsedMessage(text, emptyList(), cand["finishReason"]?.jsonPrimitive?.contentOrNull, null)
+    }.getOrNull()
 
     /** Anthropic Messages 的回复：content[] 里 type=text 的 text 拼接。 */
     private fun parseAnthropicResponse(body: String): ParsedMessage? = runCatching {

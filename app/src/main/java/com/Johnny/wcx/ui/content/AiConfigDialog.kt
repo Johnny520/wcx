@@ -97,6 +97,12 @@ internal val AI_PROVIDER_PRESETS = listOf(
         apiStyle = AiConfig.STYLE_ANTHROPIC,
         endpoint = "messages",
     ),
+    AiProviderPreset(
+        "Gemini",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "gemini-2.0-flash",
+        apiStyle = AiConfig.STYLE_GEMINI,
+    ),
 )
 
 /** 面板顶部状态灯。 */
@@ -163,6 +169,12 @@ fun AiConfigPanel(
     var systemPrompt by remember { mutableStateOf(seed.systemPrompt) }
     var imageRecognition by remember { mutableStateOf(seed.imageRecognition) }
     var retryCount by remember { mutableStateOf(seed.retryCount.toString()) }
+    var topPText by remember { mutableStateOf(seed.topP?.toString().orEmpty()) }
+    var seedText by remember { mutableStateOf(seed.seed?.toString().orEmpty()) }
+    var stopText by remember { mutableStateOf(seed.stop) }
+    var presenceText by remember { mutableStateOf(seed.presencePenalty?.toString().orEmpty()) }
+    var frequencyText by remember { mutableStateOf(seed.frequencyPenalty?.toString().orEmpty()) }
+    var jsonMode by remember { mutableStateOf(seed.jsonMode) }
 
     var favorites by remember { mutableStateOf(AiConfigProfiles.loadFavoriteModels()) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -214,6 +226,12 @@ fun AiConfigPanel(
         imageRecognition = imageRecognition,
         retryCount = intOf(retryCount, 0).coerceIn(0, 3),
         favoriteModels = favorites,
+        topP = topPText.toDoubleOrNull()?.takeIf { it in 0.0..1.0 },
+        seed = seedText.toIntOrNull()?.takeIf { it >= 0 },
+        stop = stopText.trim(),
+        jsonMode = jsonMode,
+        presencePenalty = presenceText.toDoubleOrNull()?.takeIf { it in -2.0..2.0 },
+        frequencyPenalty = frequencyText.toDoubleOrNull()?.takeIf { it in -2.0..2.0 },
     )
 
     fun fillFrom(p: AiConfigProfiles.Profile?) {
@@ -233,6 +251,12 @@ fun AiConfigPanel(
         systemPrompt = p?.systemPrompt.orEmpty()
         imageRecognition = p?.imageRecognition ?: false
         retryCount = (p?.retryCount ?: 0).toString()
+        topPText = p?.topP?.toString().orEmpty()
+        seedText = p?.seed?.toString().orEmpty()
+        stopText = p?.stop.orEmpty()
+        presenceText = p?.presencePenalty?.toString().orEmpty()
+        frequencyText = p?.frequencyPenalty?.toString().orEmpty()
+        jsonMode = p?.jsonMode ?: false
         testResult = null
         detectResults = emptyList()
     }
@@ -515,9 +539,15 @@ fun AiConfigPanel(
                 endpoint = "messages"
                 panelStatus = PanelStatus.UNSAVED
             }
+            CfgChip("Gemini", apiStyle == AiConfig.STYLE_GEMINI) {
+                apiStyle = AiConfig.STYLE_GEMINI
+                // Gemini 原生协议没有端点选择：地址填到 /v1beta，路径按模型自动拼
+                endpoint = AiConfig.ENDPOINT_AUTO
+                panelStatus = PanelStatus.UNSAVED
+            }
         }
         Text(
-            "切换协议会自动预置对应默认端点（Responses → /responses，Anthropic → /messages）。",
+            "切换协议会自动预置对应默认端点（Responses → /responses，Anthropic → /messages，Gemini 按模型拼路径）。",
             fontSize = 11.sp,
             color = WxPalette.textTertiary(),
         )
@@ -802,6 +832,54 @@ fun AiConfigPanel(
                         )
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        AiInputField(
+                            label = "top_p（0~1，空 = 不传）",
+                            value = topPText,
+                            placeholder = "0.9",
+                            onChange = { topPText = it.filter { c -> c.isDigit() || c == '.' }.take(5); touch() },
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        AiInputField(
+                            label = "seed（随机种子，空 = 不传）",
+                            value = seedText,
+                            placeholder = "42",
+                            onChange = { seedText = it.filter(Char::isDigit).take(9); touch() },
+                        )
+                    }
+                }
+                AiInputField(
+                    label = "停止词（逗号分隔，最多 4 个）",
+                    value = stopText,
+                    placeholder = "END,STOP",
+                    onChange = { stopText = it; touch() },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        AiInputField(
+                            label = "重复惩罚 presence（-2~2）",
+                            value = presenceText,
+                            placeholder = "0",
+                            onChange = { presenceText = it.filter { c -> c.isDigit() || c == '.' || c == '-' }.take(6); touch() },
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        AiInputField(
+                            label = "频率惩罚 frequency（-2~2）",
+                            value = frequencyText,
+                            placeholder = "0",
+                            onChange = { frequencyText = it.filter { c -> c.isDigit() || c == '.' || c == '-' }.take(6); touch() },
+                        )
+                    }
+                }
+                CfgSwitchRow(
+                    title = "JSON 模式",
+                    detail = "请求带 response_format=json_object（仅部分 OpenAI 兼容服务支持）",
+                    checked = jsonMode,
+                    onChange = { jsonMode = it; touch() },
+                )
                 AiInputField(
                     label = "系统提示词（可选，自动作为第一条 system）",
                     value = systemPrompt,
@@ -863,6 +941,42 @@ fun AiConfigPanel(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ── 导出 / 导入 ─────────────────────────────────────
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CfgTextAction("导出当前配置", true) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm == null) {
+                    showToast("剪贴板不可用")
+                } else {
+                    cm.setPrimaryClip(
+                        ClipData.newPlainText("wcx-ai-profile", AiConfigProfiles.encodeForExport(profileOf()))
+                    )
+                    showToast("已复制 JSON 到剪贴板")
+                }
+            }
+            CfgTextAction("从剪贴板导入", true) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)
+                    ?.toString()?.trim().orEmpty()
+                val imported = if (text.isEmpty()) null else AiConfigProfiles.decodeImported(text)
+                if (imported == null) {
+                    showToast("剪贴板里没有可识别的配置 JSON")
+                } else {
+                    val newId = AiConfigProfiles.newId()
+                    val withId = imported.copy(
+                        id = newId,
+                        name = imported.name.ifBlank { "导入的配置" },
+                    )
+                    AiConfigProfiles.upsert(withId)
+                    profiles = AiConfigProfiles.loadAll()
+                    currentId = newId
+                    fillFrom(withId)
+                    panelStatus = PanelStatus.UNSAVED
+                    showToast("已导入，检查无误后点「保存」")
                 }
             }
         }

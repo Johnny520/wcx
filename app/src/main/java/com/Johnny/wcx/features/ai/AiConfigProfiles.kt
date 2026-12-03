@@ -38,6 +38,13 @@ object AiConfigProfiles {
         val imageRecognition: Boolean = false,
         val retryCount: Int = 0,
         val favoriteModels: List<String> = emptyList(),
+        // ── 采样微调（null / 空串 = 不传） ──
+        val topP: Double? = null,
+        val seed: Int? = null,
+        val stop: String = "",
+        val jsonMode: Boolean = false,
+        val presencePenalty: Double? = null,
+        val frequencyPenalty: Double? = null,
     )
 
     // ── 档案存取 ──────────────────────────────────────────────
@@ -105,6 +112,12 @@ object AiConfigProfiles {
         imageRecognition = AiConfig.recognizeImages,
         retryCount = AiConfig.retryCount,
         favoriteModels = loadFavoriteModels(),
+        topP = AiConfig.topP,
+        seed = AiConfig.seed,
+        stop = AiConfig.stopSequences.joinToString(","),
+        jsonMode = AiConfig.jsonMode,
+        presencePenalty = AiConfig.presencePenalty,
+        frequencyPenalty = AiConfig.frequencyPenalty,
     )
 
     /** 把档案写入全局配置（所有 AI 功能立即使用这一份）。 */
@@ -121,6 +134,12 @@ object AiConfigProfiles {
         AiConfig.setSystemPrompt(profile.systemPrompt)
         AiConfig.setRecognizeImages(profile.imageRecognition)
         AiConfig.setRetryCount(profile.retryCount)
+        AiConfig.setTopP(profile.topP)
+        AiConfig.setSeed(profile.seed)
+        AiConfig.setStopSequences(profile.stop)
+        AiConfig.setJsonMode(profile.jsonMode)
+        AiConfig.setPresencePenalty(profile.presencePenalty)
+        AiConfig.setFrequencyPenalty(profile.frequencyPenalty)
         saveFavoriteModels(profile.favoriteModels)
         setActiveId(profile.id)
         WeLogger.i(TAG, "已应用配置: ${profile.name}(${profile.provider}) model=${profile.model}")
@@ -143,6 +162,16 @@ object AiConfigProfiles {
         }
     }
 
+    // ── 导出 / 导入（剪贴板 JSON） ───────────────────────────
+
+    /** 序列化成可粘贴的 JSON（不带收藏，导入时不覆盖收藏）。 */
+    fun encodeForExport(p: Profile): String = toJson(p).toString()
+
+    /** 从粘贴的 JSON 恢复档案；解析失败返回 null。 */
+    fun decodeImported(raw: String): Profile? = runCatching {
+        fromJson(JSONObject(raw.trim()))
+    }.getOrNull()
+
     // ── JSON ─────────────────────────────────────────────────
 
     private fun toJson(p: Profile): JSONObject = JSONObject()
@@ -163,6 +192,14 @@ object AiConfigProfiles {
         .put("systemPrompt", p.systemPrompt)
         .put("imageRecognition", p.imageRecognition)
         .put("retryCount", p.retryCount)
+        .also { o ->
+            p.topP?.let { o.put("topP", it) }
+            p.seed?.let { o.put("seed", it) }
+            if (p.stop.isNotBlank()) o.put("stop", p.stop)
+            if (p.jsonMode) o.put("jsonMode", true)
+            p.presencePenalty?.let { o.put("presencePenalty", it) }
+            p.frequencyPenalty?.let { o.put("frequencyPenalty", it) }
+        }
         .put("favoriteModels", JSONArray().also { arr -> p.favoriteModels.forEach { arr.put(it) } })
 
     private fun fromJson(o: JSONObject): Profile {
@@ -188,6 +225,12 @@ object AiConfigProfiles {
             imageRecognition = o.optBoolean("imageRecognition", false),
             retryCount = o.optInt("retryCount", 0),
             favoriteModels = favs,
+            topP = if (o.has("topP")) o.optDouble("topP").takeIf { !o.isNull("topP") } else null,
+            seed = if (o.has("seed") && !o.isNull("seed")) o.optInt("seed") else null,
+            stop = o.optString("stop"),
+            jsonMode = o.optBoolean("jsonMode", false),
+            presencePenalty = if (o.has("presencePenalty") && !o.isNull("presencePenalty")) o.optDouble("presencePenalty") else null,
+            frequencyPenalty = if (o.has("frequencyPenalty") && !o.isNull("frequencyPenalty")) o.optDouble("frequencyPenalty") else null,
         )
     }
 }
