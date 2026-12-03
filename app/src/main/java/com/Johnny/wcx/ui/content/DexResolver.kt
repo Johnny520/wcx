@@ -31,6 +31,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.cache.DexCacheManager
 import com.Johnny.wcx.dexkit.resolution.resolveAllDex
 import com.Johnny.wcx.features.core.BaseFeature
+import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.copyToClipboard
 import com.Johnny.wcx.utils.android.showToast
@@ -174,6 +175,30 @@ fun DexResolver(
                 val failed = results.filterIsInstance<ScanResult.Failed>()
                 elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
                 phase = DialogPhase.Done(failed)
+
+                // 解析成功的功能立刻启用。
+                // 之前只把结果写进缓存、不 startup，必须等用户再重启一次微信才生效——
+                // 表现就是「刚装完新版本，一堆功能开关是开的却完全不工作」。
+                val succeededNames = results.filterIsInstance<ScanResult.Success>()
+                    .map { it.displayName }
+                    .toSet()
+                if (succeededNames.isNotEmpty()) {
+                    val started = withContext(Dispatchers.Main) {
+                        var count = 0
+                        outdatedItems.forEach { item ->
+                            val name = (item as? BaseFeature)?.displayName ?: return@forEach
+                            if (name !in succeededNames) return@forEach
+                            runCatching { (item as? Feature)?.startup() }
+                                .onSuccess { count++ }
+                                .onFailure { WeLogger.e(TAG, "startup after resolve failed: " + name, it) }
+                        }
+                        count
+                    }
+                    WeLogger.i(
+                        TAG,
+                        "解析完成：成功 " + succeededNames.size + " 个，已立即启用 " + started + " 个（其余等待下次启动）"
+                    )
+                }
             } catch (e: Exception) {
                 WeLogger.e(TAG, "scanning failed", e)
                 phase = DialogPhase.Error("扫描过程中发生未知错误: ${e.message}")
