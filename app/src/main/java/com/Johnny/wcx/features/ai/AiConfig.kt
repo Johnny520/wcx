@@ -1074,7 +1074,6 @@ object AiConfig {
                     })
                 })
                 put("max_tokens", 1)
-                put("temperature", 0)
             }.toString()
         }
 
@@ -1219,11 +1218,13 @@ object AiConfig {
         readTimeoutMs: Int = 60_000,
         thinking: Boolean? = null,
         affectStatus: Boolean = true,
+        /** true 时不检查 AI 总开关（配置面板的「测试链接」用：开关关着也应该能测）。 */
+        ignoreMaster: Boolean = false,
     ): ChatResult {
         if (!prefsAvailable) {
             return ChatResult(null, "读不到配置")
         }
-        if (!isMasterEnabled) {
+        if (!isMasterEnabled && !ignoreMaster) {
             // 总开关关着：一个请求都不发，也不再改「已激活」状态。
             return ChatResult(null, MASTER_DISABLED_MESSAGE)
         }
@@ -1263,19 +1264,21 @@ object AiConfig {
         }
         val level = thinkingLevel
         val tokens = maxTokens
-        val plans = buildList {
-            if (useThinking) {
-                add(RequestPlan(thinking = true, effort = level, maxTokens = tokens))
-                add(RequestPlan(thinking = true, effort = null, maxTokens = tokens))
-                add(RequestPlan(thinking = false, effort = level, maxTokens = tokens))
-                add(RequestPlan(thinking = false, effort = null, maxTokens = tokens))
-            } else {
-                add(RequestPlan(thinking = false, effort = null, maxTokens = tokens))
-            }
-            add(RequestPlan(thinking = false, effort = null, maxTokens = 0))
-        }.distinct()
         // 说话类用配置里的温度；整理 / 审查自己传固定的低温度。
         val effectiveTemperature = temperature ?: this.temperature
+        val plans = buildList {
+            if (useThinking) {
+                add(RequestPlan(thinking = true, effort = level, maxTokens = tokens, temperature = effectiveTemperature))
+                add(RequestPlan(thinking = true, effort = null, maxTokens = tokens, temperature = effectiveTemperature))
+                add(RequestPlan(thinking = false, effort = level, maxTokens = tokens, temperature = effectiveTemperature))
+                add(RequestPlan(thinking = false, effort = null, maxTokens = tokens, temperature = effectiveTemperature))
+            } else {
+                add(RequestPlan(thinking = false, effort = null, maxTokens = tokens, temperature = effectiveTemperature))
+            }
+            add(RequestPlan(thinking = false, effort = null, maxTokens = 0, temperature = effectiveTemperature))
+            // 终极兜底：o1/o3 等推理系列直接不接受 temperature，去掉再试。
+            add(RequestPlan(thinking = false, effort = null, maxTokens = 0, temperature = null))
+        }.distinct()
         // 每次请求一行：温度没有别的核对处，设置页改了之后只有这里能确认它真的进了请求体。
         WeLogger.d(
             TAG,
@@ -1318,8 +1321,13 @@ object AiConfig {
             }
             lastError = httpErrorText(http.code, http.body)
             if (plan.maxTokens > 0 && http.code == 400 && mentionsMaxTokens(http.body)) {
-                // 剩下几档带的是同一个值，逐档重试只会多烧请求：直接跳到不带 max_tokens 的最后一档。
+                // 剩下几档带的是同一个值，逐档重试只会多烧请求：直接跳到「不带 max_tokens」那一档。
                 WeLogger.i(TAG, "服务端不接受 max_tokens=${plan.maxTokens}，本次去掉重试")
+                index = plans.size - 2
+                continue
+            }
+            if (http.code == 400 && isTemperatureRejected(http.body)) {
+                WeLogger.i(TAG, "服务端不接受 temperature，本次去掉重试")
                 index = plans.lastIndex
                 continue
             }
@@ -1384,12 +1392,22 @@ object AiConfig {
         val thinking: Boolean,
         val effort: ThinkingLevel?,
         val maxTokens: Int,
+        /** null 表示这一档不带 `temperature`（o1/o3 等推理系列直接不接受该参数）。 */
+        val temperature: Double? = null,
     )
 
     /** 服务端是否明确在抱怨 `max_tokens`（不认这个名字，或嫌值太大）。 */
     private fun mentionsMaxTokens(body: String): Boolean {
         val text = (extractServerError(body) ?: body).lowercase()
         return text.contains("max_tokens") || text.contains("max_completion_tokens")
+    }
+
+    /** 服务端是否明确在抱怨 `temperature`（典型：o1/o3 等推理模型不支持该参数）。 */
+    private fun isTemperatureRejected(body: String): Boolean {
+        val text = (extractServerError(body) ?: body).lowercase()
+        if (!text.contains("temperature")) return false
+        return text.contains("unsupported") || text.contains("not supported") ||
+                text.contains("unrecognized") || text.contains("unknown") || text.contains("不支持")
     }
 
     /**
@@ -1416,7 +1434,7 @@ object AiConfig {
     private fun buildBody(
         messages: List<ChatMessage>,
         tools: JsonArray?,
-        temperature: Double,
+        temperature: Double?,
         maxTokens: Int,
         thinking: Boolean,
         effort: ThinkingLevel?,
@@ -1435,7 +1453,7 @@ object AiConfig {
                     }
                 })
                 if (maxTokens > 0) put("max_output_tokens", maxTokens)
-                put("temperature", temperature)
+                temperature?.let { put("temperature", it) }
             }.toString()
         }
         // Anthropic Messages API：system 单独字段，max_tokens 必填
@@ -1455,7 +1473,7 @@ object AiConfig {
                         })
                     }
                 })
-                put("temperature", temperature)
+                temperature?.let { put("temperature", it) }
             }.toString()
         }
         return buildJsonObject {
@@ -1504,7 +1522,7 @@ object AiConfig {
                 })
             }
         })
-        put("temperature", temperature)
+        temperature?.let { put("temperature", it) }
         if (maxTokens > 0) put("max_tokens", maxTokens)
         if (tools != null && tools.isNotEmpty()) {
             put("tools", tools)

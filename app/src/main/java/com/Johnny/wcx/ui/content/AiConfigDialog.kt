@@ -335,7 +335,9 @@ fun AiConfigPanel(
             panelStatus = PanelStatus.FAIL
             return
         }
-        // 请求结构相关设置先写入（地址/Key/模型由本次请求参数决定，不落库）
+        val targetModel = model.trim().ifBlank { models.firstOrNull().orEmpty() }
+        // 连接与结构参数先写入：第二段「完整参数测试」要用全局配置发真实请求
+        AiConfig.setConnection(url.trim(), k, targetModel)
         AiConfig.setApiStyle(apiStyle)
         AiConfig.setEndpointChoice(endpoint)
         AiConfig.setExtraHeaders(extraHeadersRaw)
@@ -343,18 +345,37 @@ fun AiConfigPanel(
 
         panelStatus = PanelStatus.TESTING
         testResult = null
-        val targetModel = model.trim().ifBlank { models.firstOrNull().orEmpty() }
         scope.launch(Dispatchers.IO) {
             val started = SystemClock.elapsedRealtime()
-            val result = AiConfig.verify(url.trim(), k, targetModel)
+            val verifyResult = AiConfig.verify(url.trim(), k, targetModel)
             val elapsed = SystemClock.elapsedRealtime() - started
-            withContext(Dispatchers.Main) {
-                if (result.models.isNotEmpty()) models = result.models
-                testResult = TestOutcome(result.ok, result.message, elapsed, AiConfig.lastRawBody)
-                panelStatus = if (result.ok) PanelStatus.OK else PanelStatus.FAIL
-                if (result.ok && model.isBlank() && targetModel.isNotBlank()) {
-                    model = targetModel
+            if (!verifyResult.ok) {
+                withContext(Dispatchers.Main) {
+                    if (verifyResult.models.isNotEmpty()) models = verifyResult.models
+                    testResult = TestOutcome(false, verifyResult.message, elapsed, AiConfig.lastRawBody)
+                    panelStatus = PanelStatus.FAIL
                 }
+                return@launch
+            }
+            // 连接没问题，再用「当前全部参数」（温度/思考/输出上限都会带上）发一次真实请求：
+            // 像「temperature is not supported with this model」这类错误只有这里才暴露得出来。
+            val chat = AiConfig.chatWithTools(
+                messages = listOf(AiConfig.ChatMessage("user", "ping")),
+                readTimeoutMs = intOf(timeout, AiConfig.DEFAULT_TIMEOUT_SECONDS) * 1000,
+                affectStatus = false,
+                ignoreMaster = true,
+            )
+            withContext(Dispatchers.Main) {
+                if (verifyResult.models.isNotEmpty()) models = verifyResult.models
+                if (model.isBlank() && targetModel.isNotBlank()) model = targetModel
+                val ok = chat.error == null
+                testResult = TestOutcome(
+                    ok,
+                    if (ok) "连接成功 · 参数兼容" else chat.error ?: "请求失败",
+                    elapsed,
+                    AiConfig.lastRawBody,
+                )
+                panelStatus = if (ok) PanelStatus.OK else PanelStatus.FAIL
             }
         }
     }
