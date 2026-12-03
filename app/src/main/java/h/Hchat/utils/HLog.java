@@ -18,7 +18,7 @@ public final class HLog {
     }
 
     public static void e(String message) {
-        WeLogger.e(TAG, message);
+        WeLogger.INSTANCE.e(TAG, message);
         XposedBridge.log(new RuntimeException(message));
     }
 
@@ -27,7 +27,7 @@ public final class HLog {
             e(message);
             return;
         }
-        WeLogger.e(TAG, message, throwable);
+        WeLogger.INSTANCE.e(TAG, message, throwable);
         XposedBridge.log(new RuntimeException(message, throwable));
     }
 }
