@@ -33,10 +33,19 @@ object AntiMomentsDelete : SwitchFeature(), WeDatabaseListenerApi.IUpdateListene
     }
 
     private fun handleSnsRecord(values: ContentValues) {
-        val typeVal = values.get("type") as? Int ?: return
-        val sourceVal = values.get("sourceType") as? Int ?: return
+        val typeVal = values.get("type") as? Int
+        // sourceType 缺失时按 0（服务端下发/他人内容）处理：
+        // 之前要求它必须存在，微信只回写部分列时整类删除就被漏掉了。
+        val sourceVal = values.get("sourceType") as? Int ?: 0
+        WeLogger.d(TAG, "update SnsInfo: type=" + typeVal + " sourceType=" + sourceVal + " keys=" + values.keySet())
 
-        if (!MomentsContentType.allTypeIds.contains(typeVal)) return
+        if (typeVal == null) return
+        if (!MomentsContentType.allTypeIds.contains(typeVal)) {
+            // type 不在已知类型表里：可能是微信删除他人动态时的删除标记（0 等），
+            // 打出来便于定位（这条日志只在真的发生 update 时输出，不会刷屏）。
+            WeLogger.i(TAG, "未处理 type=" + typeVal + "（不在已知内容类型表，sourceType=" + sourceVal + "）")
+            return
+        }
         if (sourceVal != 0) return
 
         val kindName = MomentsContentType.fromId(typeVal)?.displayName ?: "Unknown[$typeVal]"

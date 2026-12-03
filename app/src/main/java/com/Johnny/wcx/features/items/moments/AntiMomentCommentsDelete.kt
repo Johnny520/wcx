@@ -34,7 +34,7 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
     // ── dex matchers ────────────────────────────────────────────────────────────
 
     // Safety-net: low-level SQL executor inside SnsSqliteDB / SnsCommentStorage
-    private val methodSnsSqliteDbExecSql1 by dexMethod {
+    private val methodSnsSqliteDbExecSql1 by dexMethod(allowFailure = true) {
         matcher {
             usingEqStrings("com.tencent.mm.plugin.sns.storage.SnsSqliteDB", "execSQL")
             paramCount = 2
@@ -48,28 +48,28 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
     }
 
     // SnsCommentStorage.deleteComment(snsId, commentSvrId, type)
-    private val methodSnsCommentStorageDeleteComment by dexMethod {
+    private val methodSnsCommentStorageDeleteComment by dexMethod(allowFailure = true) {
         matcher {
             usingEqStrings("deleteComment", "com.tencent.mm.plugin.sns.storage.SnsCommentStorage")
         }
     }
 
     // SnsCommentStorage.deleteBySnsId(snsId)
-    private val methodSnsCommentStorageDeleteCommentBySnsId by dexMethod {
+    private val methodSnsCommentStorageDeleteCommentBySnsId by dexMethod(allowFailure = true) {
         matcher {
             usingEqStrings("deleteBySnsId", "com.tencent.mm.plugin.sns.storage.SnsCommentStorage")
         }
     }
 
     // SnsComment.setCommentDelFlag() — prevents WeChat's in-memory soft-delete flag
-    private val methodSnsCommentSetCommentDelFlag by dexMethod {
+    private val methodSnsCommentSetCommentDelFlag by dexMethod(allowFailure = true) {
         matcher {
             usingEqStrings("setCommentDelFlag", "com.tencent.mm.plugin.sns.storage.SnsComment")
         }
     }
 
     // SnsComment.convertFrom(Cursor) — called when WeChat reads a comment row from DB
-    private val methodSnsCommentConvertFromCursor by dexMethod {
+    private val methodSnsCommentConvertFromCursor by dexMethod(allowFailure = true) {
         matcher {
             usingEqStrings("convertFrom", "com.tencent.mm.plugin.sns.storage.SnsComment")
         }
@@ -122,6 +122,15 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
     // ── hooks ────────────────────────────────────────────────────────────────────
 
     override fun onEnable() {
+        // 锚点状态一次性打印：哪个失效一目了然（锚点全失效时功能自然无效，不需要再猜）
+        WeLogger.i(
+            TAG,
+            "anchors: execSql=" + !methodSnsSqliteDbExecSql1.isPlaceholder +
+                " deleteComment=" + !methodSnsCommentStorageDeleteComment.isPlaceholder +
+                " deleteBySnsId=" + !methodSnsCommentStorageDeleteCommentBySnsId.isPlaceholder +
+                " setCommentDelFlag=" + !methodSnsCommentSetCommentDelFlag.isPlaceholder +
+                " convertFrom=" + !methodSnsCommentConvertFromCursor.isPlaceholder
+        )
         // Safety net: block any raw DELETE SQL that bypasses the storage methods.
         listOf(
             methodSnsSqliteDbExecSql1,
@@ -165,7 +174,7 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
         // Rescue comments that were soft-deleted before the module was active.
         // These rows are still in the DB but carry WeChat's delete bit (bit 0) in commentflag.
         // hookAfter ensures all fields are populated from the cursor before we inspect them.
-        methodSnsCommentConvertFromCursor.hookAfter {
+        if (!methodSnsCommentConvertFromCursor.isPlaceholder) methodSnsCommentConvertFromCursor.hookAfter {
             val flagField = thisObject.reflekt().firstField {
                 name = "field_commentflag"
                 superclass()
@@ -190,7 +199,7 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
         }
 
         // deleteComment(snsId: Long, commentSvrId: Long, type: Int) — single comment
-        methodSnsCommentStorageDeleteComment.hookBefore {
+        if (!methodSnsCommentStorageDeleteComment.isPlaceholder) methodSnsCommentStorageDeleteComment.hookBefore {
             val snsId = args[0] as Long
             val commentSvrId = args[1] as Long
             markAndBlockDelete(
@@ -201,7 +210,7 @@ object AntiMomentCommentsDelete : SwitchFeature(), IResolveDex {
         }
 
         // deleteBySnsId(snsId: Long) — all comments on a moment
-        methodSnsCommentStorageDeleteCommentBySnsId.hookBefore {
+        if (!methodSnsCommentStorageDeleteCommentBySnsId.isPlaceholder) methodSnsCommentStorageDeleteCommentBySnsId.hookBefore {
             val snsId = args[0] as Long
             markAndBlockDelete(
                 param = this,
