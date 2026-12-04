@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -561,13 +562,12 @@ fun AiConfigPanel(
         (fav + models.filter { !fav.contains(it) }).distinct()
     }
 
+    // 顶栏 + 配置管理固定，接入来源及以下才滚动：在下面测试/选模型时不用划回来看状态灯。
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // ── 顶栏 ──────────────────────────────────────────────
+        // ── 顶栏（固定） ──────────────────────────────────────
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("AI 配置", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = WxPalette.textPrimary())
             Spacer(Modifier.width(10.dp))
@@ -639,6 +639,14 @@ fun AiConfigPanel(
             }
         }
 
+        // ── 接入来源及以下（可滚动） ──────────────────────────
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // ── 接入来源 ─────────────────────────────────────────
         Text("接入来源", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WxPalette.textPrimary())
         Row(
@@ -1177,6 +1185,7 @@ fun AiConfigPanel(
             onClick = { save() },
         )
         Spacer(Modifier.size(4.dp))
+        }
     }
 }
 
@@ -1185,7 +1194,14 @@ fun AiConfigDialogContent(
     onDismiss: () -> Unit,
     onSaved: (AiConfig.Status) -> Unit = {},
 ) {
-    AiConfigPanel(onDismiss = onDismiss, onSaved = onSaved)
+    // 面板最高占屏 85%：超出部分由「接入来源及以下」的滚动区消化
+    val configuration = LocalConfiguration.current
+    val maxPanelHeight = (configuration.screenHeightDp * 0.85f).dp
+    AiConfigPanel(
+        modifier = Modifier.heightIn(max = maxPanelHeight),
+        onDismiss = onDismiss,
+        onSaved = onSaved,
+    )
 }
 
 /** 在任意 Context（设置页 / 功能弹窗）里打开全局 AI 配置对话框。 */
