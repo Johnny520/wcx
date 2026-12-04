@@ -114,7 +114,7 @@ import androidx.compose.animation.core.tween as animTween
 private const val LOGS_TAG = "SettingsActivity"
 
 /** Which log kind a page is showing. */
-private enum class LogKind { RUN, CRASH }
+private enum class LogKind { RUN, CRASH, NATIVE_CRASH }
 
 // ---------------------------------------------------------------------------
 //  Parsed models
@@ -279,7 +279,11 @@ private fun saveLogFile(context: Context, file: Path) {
 // Bottom padding so scrollable content clears the floating bar (mirrors SettingsActivity's inset).
 private val LOGS_BOTTOM_INSET = 88.dp
 
-private val LOG_TABS = listOf("运行日志" to LogKind.RUN, "崩溃日志" to LogKind.CRASH)
+private val LOG_TABS = listOf(
+    "运行日志" to LogKind.RUN,
+    "崩溃日志" to LogKind.CRASH,
+    "Native 崩溃日志" to LogKind.NATIVE_CRASH,
+)
 
 // ---------------------------------------------------------------------------
 //  Page 2 — Logs
@@ -378,6 +382,8 @@ fun LogsPager() {
                                                     LogKind.RUN -> WeLogger.clearRunLogs()
 
                                                     LogKind.CRASH -> CrashLogsManager.deleteAllCrashLogs()
+
+                                                    LogKind.NATIVE_CRASH -> CrashLogsManager.deleteAllNativeCrashLogs()
                                                 }
                                             }
                                             refreshKey++
@@ -463,6 +469,7 @@ private fun LogTabContent(
             when (kind) {
                 LogKind.RUN -> WeLogger.allLogFiles
                 LogKind.CRASH -> CrashLogsManager.allCrashLogs
+                LogKind.NATIVE_CRASH -> CrashLogsManager.allNativeCrashLogs
             }
         }
         files = result
@@ -490,6 +497,8 @@ private fun LogTabContent(
         when (kind) {
             LogKind.RUN -> runEntries = withContext(Dispatchers.Default) { parseRunLog(text) }
             LogKind.CRASH -> crashSections = withContext(Dispatchers.Default) { parseCrashLog(text) }
+            // Native 报告同样是 ==== 围栏分段，直接复用同一解析器
+            LogKind.NATIVE_CRASH -> crashSections = withContext(Dispatchers.Default) { parseCrashLog(text) }
         }
         loading = false
         onRefreshingChange(false)
@@ -531,7 +540,15 @@ private fun LogTabContent(
             if (files.isEmpty()) {
                 // Only announce "no logs" once listing has finished, so it doesn't flash under the spinner.
                 if (listed) {
-                    item(key = "empty-files") { LogsEmpty(if (kind == LogKind.RUN) "暂无运行日志" else "暂无崩溃日志") }
+                    item(key = "empty-files") {
+                        LogsEmpty(
+                            when (kind) {
+                                LogKind.RUN -> "暂无运行日志"
+                                LogKind.NATIVE_CRASH -> "暂无 Native 崩溃日志"
+                                else -> "暂无崩溃日志"
+                            }
+                        )
+                    }
                 }
             } else when (kind) {
                 LogKind.RUN -> {
@@ -568,7 +585,7 @@ private fun LogTabContent(
                     items(runEntries.size, key = { "run-$it" }) { i -> RunLogCard(runEntries[i]) }
                 }
 
-                LogKind.CRASH -> {
+                LogKind.CRASH, LogKind.NATIVE_CRASH -> {
                     if (crashSections.isEmpty() && !loading) {
                         item(key = "empty-crash") { LogsEmpty("此日志文件为空") }
                     }

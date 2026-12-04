@@ -42,22 +42,25 @@ import kotlinx.coroutines.withContext
  * 模块拦截后执行，从而不用进设置页就能处理违规成员。
  *
  * ## 指令（前缀可在设置里改，默认 #）
- * - `#踢 昵称`     移出该成员（需要自己是群主/管理员，否则微信会拒绝）
- * - `#警告 昵称`   发送一条警告
- * - `#拉黑 昵称`   加入广告清理黑名单（之后该成员再发言会被规则处理）
- * - `#白名单 昵称` 从排除名单里移除
- * - `#查 昵称`     查看该成员的违规累计次数
+ * - `#踢 @昵称`     移出该成员（要求**我**是群主/管理员，否则微信会拒绝）
+ * - `#警告 @昵称`   发送一条警告（群内提示会 @ 到目标）
+ * - `#拉黑 @昵称`   加入广告清理黑名单（之后该成员再发言会被规则处理）
+ * - `#白名单 @昵称` 从排除名单里移除
+ * - `#查 @昵称`     查看该成员的违规累计次数
  *
- * ## 安全
- * 1. 默认关闭；
- * 2. 只响应**自己发出**的消息（isSend = 1），别人发 #踢 无效；
+ * @ 目标支持三种写法：`#踢 @张三` / `#踢@张三` / `#踢 张三`（后者按昵称匹配）。
+ *
+ * ## 权限
+ * 1. 自己发的指令直接执行；
+ * 2. 「群协管」名单里的成员发指令也由**我**执行 —— 协管自己不需要是群主/管理员，
+ *    指令能否成功取决于我在该群的身份（踢人要求群主/管理员）；
  * 3. 昵称完全匹配优先，模糊匹配命中多人时拒绝执行并提示；
  * 4. 移出失败（无管理权限）会回显原因，不会静默。
  */
 @Feature(
     name = "群管理命令",
     categories = ["联系人与群组"],
-    description = "在群里发「#踢 昵称 / #警告 / #拉黑 / #白名单 / #查」直接管理成员，只有自己发的指令生效"
+    description = "在群里发「#踢 @昵称 / #警告 @昵称 / #拉黑 @昵称 / #白名单 @昵称 / #查 @昵称」直接管理成员，协管发的指令由我执行"
 )
 object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
@@ -116,9 +119,22 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
 
         val body = raw.removePrefix(prefix).trim()
         if (body.isEmpty()) return
-        val parts = body.split(Regex("\\s+"), limit = 2)
-        val cmd = parts[0]
-        val arg = parts.getOrNull(1)?.trim()?.removePrefix("@")?.trim().orEmpty()
+        // 支持「指令 @昵称」「指令@昵称」「指令 昵称」三种写法：
+        // @ 可以是半角 @ 或全角 ＠，@后允许紧贴昵称（微信 @ 完选人就是这个形态）
+        val atIdx = body.indexOfFirst { it == '@' || it == '＠' }
+        val cmd: String
+        val arg: String
+        if (atIdx >= 0) {
+            cmd = body.substring(0, atIdx).trim()
+            arg = body.substring(atIdx + 1)
+                .trimStart('@', '＠').trim()
+                .replace("\u200b", "").replace("\u200c", "").replace("\ufeff", "").trim()
+        } else {
+            val parts = body.split(Regex("\\s+"), limit = 2)
+            cmd = parts[0]
+            arg = parts.getOrNull(1)?.trim().orEmpty()
+        }
+        if (cmd.isEmpty()) return
 
         currentScope.launch {
             runCatching { dispatch(talker, cmd, arg) }
@@ -129,7 +145,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
     private suspend fun dispatch(groupId: String, cmd: String, arg: String) {
         when (cmd) {
             "踢", "kick" -> {
-                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}踢 昵称")
+                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}踢 @昵称")
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg（可在群成员列表确认昵称）")
                 if (member.wxId == selfWxId()) return reply(groupId, "不能对自己执行")
@@ -145,15 +161,15 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
             }
 
             "警告", "warn" -> {
-                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}警告 昵称")
+                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}警告 @昵称")
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg")
                 val times = warnTimes(groupId, member.wxId)
-                reply(groupId, "〔警告〕${member.nickname} 请注意群规，已记录 $times 次违规")
+                reply(groupId, "〔警告〕@${member.nickname} 请注意群规，已记录 $times 次违规")
             }
 
             "拉黑", "ban" -> {
-                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}拉黑 昵称")
+                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}拉黑 @昵称")
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg")
                 runCatching {
@@ -164,7 +180,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
             }
 
             "白名单", "white" -> {
-                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}白名单 昵称")
+                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}白名单 @昵称")
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg")
                 runCatching {
@@ -175,7 +191,7 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
             }
 
             "查", "info" -> {
-                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}查 昵称")
+                if (arg.isEmpty()) return reply(groupId, "用法：${prefix()}查 @昵称")
                 val member = findMember(groupId, arg)
                     ?: return reply(groupId, "未找到成员：$arg")
                 val times = warnTimes(groupId, member.wxId)
@@ -247,12 +263,12 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                 title = { Text("群管理命令") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        Text("在群里发送指令即可管理成员，只有自己发的指令生效。")
-                        Text("${prefixState}踢 昵称")
-                        Text("${prefixState}警告 昵称")
-                        Text("${prefixState}拉黑 昵称")
-                        Text("${prefixState}白名单 昵称")
-                        Text("${prefixState}查 昵称")
+                        Text("在群里发送指令即可管理成员：自己发的直接执行；协管名单里的成员发的也由我执行。")
+                        Text("${prefixState}踢 @昵称")
+                        Text("${prefixState}警告 @昵称")
+                        Text("${prefixState}拉黑 @昵称")
+                        Text("${prefixState}白名单 @昵称")
+                        Text("${prefixState}查 @昵称")
                         OutlinedTextField(
                             value = prefixState,
                             onValueChange = { prefixState = it.take(3) },
@@ -263,12 +279,12 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                         ListItem(
                             modifier = Modifier.clickable { allowModState = !allowModState },
                             headlineContent = { Text("允许群协管发指令") },
-                            supportingContent = { Text("开启后，「群协管」名单里的成员发的指令也会执行") },
+                            supportingContent = { Text("开启后，协管名单里的成员发指令也由我执行（协管不需要是群主/管理员）") },
                             trailingContent = { androidx.compose.material3.Switch(checked = allowModState, onCheckedChange = null) }
                         )
                         ListItem(
                             headlineContent = { Text("提示") },
-                            supportingContent = { Text("移出需要自己是群主或管理员，否则微信会拒绝并回显失败原因") }
+                            supportingContent = { Text("移出要求我是群主或管理员；失败时会回显具体原因") }
                         )
                     }
                 },
