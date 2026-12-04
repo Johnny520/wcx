@@ -341,7 +341,8 @@ internal fun AiPager(
                 modifier = Modifier.heightIn(max = 520.dp),
                 onDismiss = { showConfig = false },
                 onSaved = {
-                    toast = "AI 接口已保存"
+                    // 保存提示统一由 AiConfigPanel 的系统 Toast 负责；
+                    // 这里不再叠一层自绘 AiToast，否则会一黑一白出现两个提示，像 Toast 后面跟着个黑影。
                     reload()
                 },
             )
