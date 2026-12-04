@@ -6754,28 +6754,19 @@ internal fun GroupLeaveMonitorMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "系统消息") }
+            // ── 一、功能开关（做什么） ──────────────────────────────────
+            item { SmallTitle(text = "功能开关") }
             item {
                 SettingsCard {
                     SwitchRow(
                         leaveNoticeEnabled,
                         "退群系统消息",
-                        "保留现有退群监控逻辑，检测到成员退出后插入可点击资料页的系统消息",
+                        "检测到成员退出后插入可点击资料页的系统消息",
                         onCheckedChange = {
                             leaveNoticeEnabled = it
                             sp.edit().putBoolean(GroupLeaveMonitorSettings.KEY_ENABLE, it).apply()
                         }
                     )
-                    if (leaveNoticeEnabled) {
-                        InsetDivider()
-                        VariableInputRow(
-                            "退群系统消息模板",
-                            "wxid变量会生成可点击资料链接",
-                            leaveNoticeText,
-                            groupLeaveNoticeVariables,
-                            minLines = 3
-                        ) { leaveNoticeText = it }
-                    }
                     InsetDivider()
                     SwitchRow(
                         inviteNoticeEnabled,
@@ -6786,20 +6777,41 @@ internal fun GroupLeaveMonitorMiuixPage(
                             sp.edit().putBoolean(GroupLeaveMonitorSettings.KEY_INVITE_DETAIL_ENABLE, it).apply()
                         }
                     )
-                    if (inviteNoticeEnabled) {
-                        InsetDivider()
-                        VariableInputRow(
-                            "邀请详情系统消息模板",
-                            "邀请者和被邀请者wxid会生成可点击资料链接",
-                            inviteNoticeText,
-                            groupInviteNoticeVariables,
-                            minLines = 4
-                        ) { inviteNoticeText = it }
-                    }
+                    InsetDivider()
+                    SwitchRow(
+                        sp,
+                        GroupLeaveMonitorSettings.KEY_REPLY_ENABLE,
+                        "启用自动回复",
+                        "只对下方监听群生效，默认关闭",
+                        GroupLeaveMonitorSettings.DEFAULT_REPLY_ENABLE
+                    )
+                    InsetDivider()
+                    SwitchRow(
+                        sp,
+                        GroupLeaveMonitorSettings.KEY_JOIN_REPLY_ENABLE,
+                        "进群回复",
+                        "新成员进群后发送欢迎内容（需开启自动回复）",
+                        GroupLeaveMonitorSettings.DEFAULT_JOIN_REPLY_ENABLE
+                    )
+                    InsetDivider()
+                    SwitchRow(
+                        sp,
+                        GroupLeaveMonitorSettings.KEY_LEFT_REPLY_ENABLE,
+                        "退群回复",
+                        "成员退群后发送退群内容（需开启自动回复）",
+                        GroupLeaveMonitorSettings.DEFAULT_LEFT_REPLY_ENABLE
+                    )
+                }
+            }
+
+            // ── 二、生效范围（对谁生效） ────────────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "生效范围") }
+            item {
+                SettingsCard {
                     if (leaveNoticeEnabled || inviteNoticeEnabled) {
-                        InsetDivider()
                         PopupChoiceRow(
-                            title = "适用群聊",
+                            title = "系统消息适用群聊",
                             summary = systemNoticeScopeLabel(noticeScope, GroupLeaveMonitorSettings.NOTICE_SCOPE_SPECIFIC),
                             options = systemNoticeScopeChoices(
                                 GroupLeaveMonitorSettings.NOTICE_SCOPE_ALL,
@@ -6820,8 +6832,39 @@ internal fun GroupLeaveMonitorMiuixPage(
                                 )
                             }
                         }
+                        InsetDivider()
                     }
-                    InsetDivider()
+                    ActionRow("自动回复监听群与专属设置", groupSelectionSummary(listenGroups)) {
+                        showGroupManager = true
+                    }
+                }
+            }
+
+            // ── 三、系统消息样式（模板与配色） ──────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "系统消息样式") }
+            item {
+                SettingsCard {
+                    if (leaveNoticeEnabled) {
+                        VariableInputRow(
+                            "退群系统消息模板",
+                            "wxid变量会生成可点击资料链接",
+                            leaveNoticeText,
+                            groupLeaveNoticeVariables,
+                            minLines = 3
+                        ) { leaveNoticeText = it }
+                        InsetDivider()
+                    }
+                    if (inviteNoticeEnabled) {
+                        VariableInputRow(
+                            "邀请详情系统消息模板",
+                            "邀请者和被邀请者wxid会生成可点击资料链接",
+                            inviteNoticeText,
+                            groupInviteNoticeVariables,
+                            minLines = 4
+                        ) { inviteNoticeText = it }
+                        InsetDivider()
+                    }
                     ColorPickerRow(
                         "wxid颜色",
                         "退群和邀请详情里的 wxid 链接颜色",
@@ -6833,53 +6876,12 @@ internal fun GroupLeaveMonitorMiuixPage(
                     }
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "进退群回复") }
+
+            // ── 四、自动回复内容（发什么、什么时候发） ──────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "自动回复内容") }
             item {
                 SettingsCard {
-                    SwitchRow(
-                        sp,
-                        GroupLeaveMonitorSettings.KEY_REPLY_ENABLE,
-                        "启用自动回复",
-                        "只对下方监听群生效，默认关闭",
-                        GroupLeaveMonitorSettings.DEFAULT_REPLY_ENABLE
-                    )
-                    InsetDivider()
-                    SwitchRow(
-                        sp,
-                        GroupLeaveMonitorSettings.KEY_JOIN_REPLY_ENABLE,
-                        "进群回复",
-                        "检测到新成员进群后发送欢迎内容",
-                        GroupLeaveMonitorSettings.DEFAULT_JOIN_REPLY_ENABLE
-                    )
-                    InsetDivider()
-                    SwitchRow(
-                        sp,
-                        GroupLeaveMonitorSettings.KEY_LEFT_REPLY_ENABLE,
-                        "退群回复",
-                        "检测到成员退群后发送退群内容",
-                        GroupLeaveMonitorSettings.DEFAULT_LEFT_REPLY_ENABLE
-                    )
-                    InsetDivider()
-                    ActionRow("监听群与专属设置", groupSelectionSummary(listenGroups)) {
-                        showGroupManager = true
-                    }
-                    InsetDivider()
-                    ActionRow(
-                        "回复模板管理",
-                        if (replyTemplates.isEmpty()) "暂无模板，进入后添加批量配置" else "${replyTemplates.size} 个模板，进入后修改或删除"
-                    ) {
-                        showTemplateManager = true
-                    }
-                    InsetDivider()
-                    ActionRow(
-                        "批量套用模板",
-                        if (replyTemplates.isEmpty()) "先新增模板，再批量绑定监听群" else groupLeaveTemplateBindingSummary(replyTemplateBindings, replyTemplates)
-                    ) {
-                        showBatchTemplateBinding = true
-                    }
-                    InsetDivider()
-                    NumberInputRow("整体延迟", "单位秒，0-600", delaySeconds) { delaySeconds = it }
-                    InsetDivider()
                     PopupChoiceRow(
                         title = "提示类型",
                         summary = groupPromptTypeLabel(promptType),
@@ -6901,9 +6903,28 @@ internal fun GroupLeaveMonitorMiuixPage(
                             }
                         )
                     }
+                    InsetDivider()
+                    NumberInputRow("整体延迟", "单位秒，0-600", delaySeconds) { delaySeconds = it }
+                    InsetDivider()
+                    ActionRow(
+                        "回复模板管理",
+                        if (replyTemplates.isEmpty()) "暂无模板，进入后添加批量配置" else "${replyTemplates.size} 个模板，进入后修改或删除"
+                    ) {
+                        showTemplateManager = true
+                    }
+                    InsetDivider()
+                    ActionRow(
+                        "批量套用模板",
+                        if (replyTemplates.isEmpty()) "先新增模板，再批量绑定监听群" else groupLeaveTemplateBindingSummary(replyTemplateBindings, replyTemplates)
+                    ) {
+                        showBatchTemplateBinding = true
+                    }
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "文本模板") }
+
+            // ── 五、文本模板 ────────────────────────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "文本模板") }
             item {
                 SettingsCard {
                     VariableInputRow(
@@ -6925,7 +6946,10 @@ internal fun GroupLeaveMonitorMiuixPage(
                     )
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "卡片模板") }
+
+            // ── 六、卡片模板 ────────────────────────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "卡片模板") }
             item {
                 SettingsCard {
                     VariableInputRow("进群卡片标题", "支持变量", joinCardTitle, groupMemberTemplateVariables) { joinCardTitle = it }
@@ -6937,7 +6961,10 @@ internal fun GroupLeaveMonitorMiuixPage(
                     VariableInputRow("退群卡片描述", "支持变量", leftCardDesc, groupMemberTemplateVariables, minLines = 3) { leftCardDesc = it }
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "媒体") }
+
+            // ── 七、媒体：顺序 ──────────────────────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "媒体顺序") }
             item {
                 SettingsCard {
                     PopupChoiceRow(
@@ -6951,26 +6978,22 @@ internal fun GroupLeaveMonitorMiuixPage(
                     )
                     InsetDivider()
                     InputRow("媒体类型顺序", "英文逗号分隔：image,voice,emoji,video,file,favorite", mediaSequence) { mediaSequence = it }
-                    InsetDivider()
+                }
+            }
+
+            // ── 八、媒体：进群 ──────────────────────────────────────────
+            item { SmallTitle(modifier = Modifier.padding(top = 12.dp), text = "进群媒体") }
+            item {
+                SettingsCard {
                     GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
                     InsetDivider()
                     GroupMemberMediaRow(context, "进群语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
                     InsetDivider()
-                    GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
-                    InsetDivider()
                     GroupMemberMediaRow(context, "进群表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
                     InsetDivider()
                     GroupMemberMediaRow(context, "进群视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
                     InsetDivider()
-                    GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
-                    InsetDivider()
                     GroupMemberMediaRow(context, "进群文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
                     InsetDivider()
                     GroupMemberMediaRow(
                         context,
@@ -6980,6 +7003,22 @@ internal fun GroupLeaveMonitorMiuixPage(
                         onValueChange = { joinFavorites = it },
                         onFavoritePicker = { favoritePicker = it }
                     )
+                }
+            }
+
+            // ── 九、媒体：退群 ──────────────────────────────────────────
+            item { SmallTitle(modifier = Modifier.padding(top = 12.dp), text = "退群媒体") }
+            item {
+                SettingsCard {
+                    GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
+                    InsetDivider()
+                    GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
+                    InsetDivider()
+                    GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
+                    InsetDivider()
+                    GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
+                    InsetDivider()
+                    GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
                     InsetDivider()
                     GroupMemberMediaRow(
                         context,
@@ -6991,7 +7030,10 @@ internal fun GroupLeaveMonitorMiuixPage(
                     )
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "精细延迟") }
+
+            // ── 十、精细延迟 ────────────────────────────────────────────
+            item { SectionRule() }
+            item { SmallTitle(modifier = Modifier.padding(top = 6.dp), text = "精细延迟") }
             item {
                 SettingsCard {
                     NumberInputRow("提示延迟", "单位 ms", promptDelay) { promptDelay = it }

@@ -7899,6 +7899,18 @@ internal fun InsetDivider(start: Dp = 16.dp) {
     )
 }
 
+/** 分节分隔线：贯穿内容区的一条细线，把不同的设置分组明显分开。 */
+@Composable
+internal fun SectionRule() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 18.dp)
+            .height(Dp.Hairline)
+            .background(MiuixTheme.colorScheme.dividerLine)
+    )
+}
+
 internal class EmbeddedComposeOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner,
     NavigationEventDispatcherOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
