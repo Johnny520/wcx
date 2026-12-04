@@ -77,18 +77,6 @@ object CrashLogsManager {
                 .sortedByDescending { it.getLastModifiedTime() }
         }
 
-    /** 仅 Native 崩溃日志（crash_*.log）。 */
-    val allNativeCrashLogs: List<Path>
-        get() {
-            ensureCrashLogDirExists()
-            return crashLogsDir.listDirectoryEntries()
-                .filter { it.name.startsWith(NATIVE_CRASH_LOGS_PREFIX) && it.name.endsWith(CRASH_LOG_SUFFIX) }
-                .sortedByDescending { it.getLastModifiedTime() }
-        }
-
-    /** 只清 Native 崩溃日志（Java 崩溃日志不动）。 */
-    fun deleteAllNativeCrashLogs(): Int =
-        allNativeCrashLogs.count { deleteCrashLog(it) }
 
     fun readCrashLog(logFile: Path): String? {
         return try {
