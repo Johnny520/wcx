@@ -331,6 +331,11 @@ fun AiConfigPanel(
         jsonMode = p?.jsonMode ?: false
         testResult = null
         detectResults = emptyList()
+        autoNote = if (p != null && p.url.isNotBlank()) {
+            p.provider.ifBlank { "自定义" } + " · " + styleLabel(p.apiStyle) + " · " + endpointLabel(p.endpoint)
+        } else {
+            ""
+        }
     }
 
     fun save() {
@@ -389,6 +394,11 @@ fun AiConfigPanel(
         }
         loadingModels = true
         modelsFailed = false
+        // 模型列表地址依赖协议（Gemini/Ollama 走各自的 /models、/api/tags），
+        // 这里把面板当前选择同步给 AiConfig，避免「切了协议但读模型还是旧路径」。
+        AiConfig.setApiStyle(apiStyle)
+        AiConfig.setExtraHeaders(extraHeadersRaw)
+        AiConfig.setTimeoutSeconds(intOf(timeout, AiConfig.DEFAULT_TIMEOUT_SECONDS).coerceIn(5, 180))
         val target = url.trim()
         scope.launch(Dispatchers.IO) {
             val result = AiConfig.fetchModels(target, key.trim())
@@ -508,6 +518,10 @@ fun AiConfigPanel(
         if (stamp == lastAutoStamp) return@LaunchedEffect
         delay(1000)
         lastAutoStamp = stamp
+        // 必须先把协议同步给 AiConfig，否则 Gemini/Ollama 会去请求 OpenAI 的 /models
+        AiConfig.setApiStyle(apiStyle)
+        AiConfig.setExtraHeaders(extraHeadersRaw)
+        AiConfig.setTimeoutSeconds(intOf(timeout, AiConfig.DEFAULT_TIMEOUT_SECONDS).coerceIn(5, 180))
         val loaded = withContext(Dispatchers.IO) { AiConfig.fetchModels(u, k) }
         if (loaded.ok && loaded.models.isNotEmpty()) {
             models = loaded.models
