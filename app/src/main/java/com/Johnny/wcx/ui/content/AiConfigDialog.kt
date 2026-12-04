@@ -347,6 +347,8 @@ fun AiConfigPanel(
         panelStatus = PanelStatus.SAVED
         showToast("已保存")
         onSaved(AiConfig.status)
+        // 保存即收工：面板自动收起（Toast 留在屏幕上），不留一层变暗的对话框背景
+        onDismiss()
     }
 
     fun createProfile() {
