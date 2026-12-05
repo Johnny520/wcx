@@ -16,6 +16,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.reflection.ClassLoaders
 import com.Johnny.wcx.utils.reflection.BString
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.math.BigInteger
 
