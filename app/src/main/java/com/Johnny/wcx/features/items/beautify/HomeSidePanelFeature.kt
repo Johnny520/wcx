@@ -65,6 +65,7 @@ import com.Johnny.wcx.ui.utils.showComposeDialog
 import de.robv.android.xposed.XC_MethodHook
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.hookBeforeDirectly
+import com.Johnny.wcx.utils.android.getTopMostActivity
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -148,7 +149,7 @@ import com.composables.icons.materialsymbols.outlinedfilled.Wallet
     categories = ["界面美化"],
     description = "在微信主页添加左侧侧滑边栏：方式一为内置面板（头像/签名/天气/每日一言/4 槽快捷），方式二为 WeKit 负一屏全家桶，两者互斥见设置"
 )
-object HomeSidePanelFeature : ClickableFeature() {
+object HomeSidePanelFeature : ClickableFeature(), com.Johnny.wcx.features.core.ILateAttach {
 
     override val alwaysEnabled = false
     override val noSwitchWidget = false
@@ -517,6 +518,26 @@ object HomeSidePanelFeature : ClickableFeature() {
         unregisterActivityCallbacks()
         removeAllViews()
         attachedActivity = null
+    }
+
+    /**
+     * 装载完成后的补挂（见 ILateAttach）：装载在后台线程进行，冷启动时
+     * LauncherUI 的首次 onResume 可能早于 ActivityLifecycleCallbacks 注册，
+     * 侧滑栏要等下一次切换页面才挂上。这里对当前已在前台的 LauncherUI 补一次。
+     */
+    override fun onLoaderReady() {
+        if (!isActive || !masterEnabled || sidePanelMode == 2) return
+        runCatching {
+            val activity = getTopMostActivity() ?: return@runCatching
+            if (activity.javaClass.name != "com.tencent.mm.ui.LauncherUI") return@runCatching
+            registerFragmentCallbacks(activity)
+            if (attachedActivity !== activity) {
+                removeAllViews()
+                attachedActivity = activity
+            }
+            updateVisibility()
+            WeLogger.i(TAG, "late attach: re-attached side panel on existing LauncherUI")
+        }.onFailure { WeLogger.w(TAG, "onLoaderReady failed", it) }
     }
 
     private fun registerActivityCallbacks() {
