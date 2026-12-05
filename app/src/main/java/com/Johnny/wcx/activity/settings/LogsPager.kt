@@ -282,7 +282,7 @@ private val LOGS_BOTTOM_INSET = 88.dp
 private val LOG_TABS = listOf(
     "运行日志" to LogKind.RUN,
     "崩溃日志" to LogKind.CRASH,
-    "Native 崩溃日志" to LogKind.NATIVE_CRASH,
+    "Native崩溃" to LogKind.NATIVE_CRASH,
 )
 
 // ---------------------------------------------------------------------------
