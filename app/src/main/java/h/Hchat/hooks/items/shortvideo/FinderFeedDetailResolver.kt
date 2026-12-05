@@ -190,9 +190,8 @@ internal class FinderFeedDetailResolver private constructor(
         private const val CACHE_INCOMPATIBLE = "version_incompatible"
 
         private fun isKnownIncompatible(prefs: android.content.SharedPreferences, key: String): Boolean {
-            if (!prefs.getBoolean(CACHE_INCOMPATIBLE + key, false)) return false
-            HLog.d("$TAG 当前微信版本请求构造器不兼容，本版本跳过视频号详情解析")
-            return true
+            // HLog 没有 d/i 级别；缓存命中说明已告警过一次，静默跳过即可
+            return prefs.getBoolean(CACHE_INCOMPATIBLE + key, false)
         }
 
         private fun markKnownIncompatible(prefs: android.content.SharedPreferences, key: String) {
