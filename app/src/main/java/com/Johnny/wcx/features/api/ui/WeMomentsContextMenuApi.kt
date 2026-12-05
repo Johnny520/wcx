@@ -14,6 +14,7 @@ import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.reflection.ClassLoaders
 import com.Johnny.wcx.utils.reflection.BString
 import java.lang.reflect.Modifier
 import java.math.BigInteger
@@ -163,10 +164,18 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     override fun onEnable() {
         // 主页信息流 / Improve 信息流各有 create 方法，全部挂上（allowMultiple）。
         val createMethods = runCatching { methodOnCreateMenu.candidateMethods() }.getOrDefault(emptyList())
-        if (createMethods.isEmpty()) {
-            WeLogger.w(TAG, "朋友圈长按菜单创建方法未定位，菜单项不会出现")
-        }
         val allCreateMethods = createMethods.toMutableList()
+        if (createMethods.isEmpty()) {
+            // DexKit 0 命中多半是「启动早期 bridge 未就绪、失败结果被缓存」。
+            // 反射兜底：按 8.0.80 实测的入口类直查（签名 (ContextMenu, View, ContextMenuInfo)）。
+            val fallback = runCatching { findCreateMenuEntriesByReflection() }.getOrDefault(emptyList())
+            if (fallback.isNotEmpty()) {
+                WeLogger.i(TAG, "create 入口 DexKit 未命中，反射兜底命中 ${fallback.size} 个")
+                allCreateMethods += fallback
+            } else {
+                WeLogger.w(TAG, "朋友圈长按菜单创建方法未定位，菜单项不会出现")
+            }
+        }
         if (!methodOnCreateMenuLegacy.isPlaceholder) {
             runCatching { allCreateMethods += methodOnCreateMenuLegacy.method }
                 .onFailure { WeLogger.w(TAG, "旧版 create 锚点不可用: ${it.message}") }
@@ -188,6 +197,32 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         hookOptionalImproveSelect(methodImproveOnItemSelectedRegister2, "register2")
         hookOptionalImproveSelect(methodImproveOnItemSelectedRegister3, "register3")
         hookOptionalImproveSelect(methodImproveMultiPhotoOnItemSelected, "multiPhoto")
+    }
+
+    /**
+     * 反射兜底：在已知入口类里按「(ContextMenu, View, ContextMenuInfo) 三参」形状找 create。
+     * 8.0.80 实测（dex 直扫）：com.tencent.mm.plugin.sns.ui.listener.{h1,j0,n,r}，
+     * 以及被 R8 混进 zk4 包的 {g1,k0}。类名漂移时此兜底失效，届时 DexKit 锚点也要重新适配。
+     */
+    private fun findCreateMenuEntriesByReflection(): List<Method> {
+        val classes = listOf(
+            "com.tencent.mm.plugin.sns.ui.listener.h1",
+            "com.tencent.mm.plugin.sns.ui.listener.j0",
+            "com.tencent.mm.plugin.sns.ui.listener.n",
+            "com.tencent.mm.plugin.sns.ui.listener.r",
+            "zk4.g1",
+            "zk4.k0",
+        )
+        return classes.flatMap { name ->
+            runCatching {
+                Class.forName(name, false, ClassLoaders.HOST).declaredMethods.filter { m ->
+                    m.parameterTypes.size == 3 &&
+                        m.parameterTypes[0].name == "android.view.ContextMenu" &&
+                        m.parameterTypes[1].name == "android.view.View" &&
+                        m.parameterTypes[2].name == "android.view.ContextMenu\$ContextMenuInfo"
+                }
+            }.getOrDefault(emptyList())
+        }.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
     }
 
     private fun hookOptionalImproveSelect(target: DexMethodDelegate, label: String) {

@@ -33,8 +33,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
 import top.yukonga.miuix.kmp.basic.Switch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,6 +106,9 @@ import androidx.compose.ui.focus.focusRequester
 // ---------------------------------------------------------------------------
 //  Page 0 — Home
 // ---------------------------------------------------------------------------
+
+/** 更新检查专用作用域：与组合生命周期解耦，页面销毁不打断在途检查。 */
+private val updateCheckScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private fun openLsposedManager(context: Context) {
     val managerPackage = "org.lsposed.manager"
@@ -262,14 +267,15 @@ fun HomePager(
     val lspEnvironment = remember { detectOrReadLspEnvironment(context) }
     val lspApiVersion = remember { safeGetLspApiVersion() }
 
-    val scope = rememberCoroutineScope()
     // 抽成函数：首启自动检查一次；激活卡右侧的刷新按钮也能手动触发（检查中防抖）。
     // force=true 用于首次自动检查：isChecking 初始为 true（进入页面即显示「检查中」），
     // 若不带 force，这次检查会被自己的防抖拦下，isChecking 永远停在 true —— 表现为
     // 主界面「检查更新」永远转圈、点刷新也没反应（设置页的检查是独立实现，所以正常）。
     fun checkUpdateNow(force: Boolean = false) {
         if (isChecking && !force) return
-        scope.launch {
+        // 用独立作用域：rememberCoroutineScope 在页面销毁（折叠/切 Tab）后立即取消，
+        // 网络检查还没回来就会以「rememberCoroutineScope left the composition」落进日志。
+        updateCheckScope.launch {
             isChecking = true
             runCatching {
                 when (val result = AppUpdater.checkForUpdate()) {

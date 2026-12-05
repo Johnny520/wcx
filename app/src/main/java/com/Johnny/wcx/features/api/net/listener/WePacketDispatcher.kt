@@ -65,7 +65,8 @@ object WePacketDispatcher : ApiFeature(), IResolveDex {
         if (warnedNotSerializable.size > 64) warnedNotSerializable.clear()
         val key = "$cgiId|$uri|$className"
         if (warnedNotSerializable.add(key)) {
-            WeLogger.w(TAG, "request not serializable, tamper skipped: $key")
+            // 非文本 body（byte[]/Integer 等）本来就不走 JSON 篡改，跳过是正常路径；每次启动会命中十来条，降为 D。
+            WeLogger.d(TAG, "request not serializable, tamper skipped: $key")
         }
     }
 
