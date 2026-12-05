@@ -211,13 +211,30 @@ object GroupDigestEntry {
         (value * context.resources.displayMetrics.density).toInt()
 
     private fun attach(act: Activity) {
+        // 整段兜住：这里跑在 ActivityLifecycleCallbacks.onActivityResumed 里，
+        // 任何异常都会顺着传播成 "Unable to resume activity LauncherUI"（界面卡死/白屏）。
+        runCatching { attachUnsafe(act) }.onFailure {
+            WeLogger.e(TAG, "attach 失败（已忽略，不影响首页）", it)
+            runCatching { detach() }
+        }
+    }
+
+    private fun attachUnsafe(act: Activity) {
         if (root != null) detach()
         val decor = act.window?.decorView as? ViewGroup ?: return
         val density = act.resources.displayMetrics.density
         val size = (SIZE_DP * density).toInt()
+        val owner = LifecycleOwnerProvider.lifecycleOwner
+        // Compose attach 时会向上找 ViewTreeLifecycleOwner，找不到直接抛
+        // IllegalStateException —— 之前只给 ComposeView 自己设了 owner，8.0.80 上
+        // 仍会在 DecorView 这一层查找失败，把 LauncherUI.onResume 打断。
+        // decor 和 container 都补设（与 ChatToolbar 的宿主处理一致）。
+        runCatching { decor.setLifecycleOwner(owner) }
+            .onFailure { WeLogger.w(TAG, "decor setLifecycleOwner 失败", it) }
         val container = FrameLayout(act)
+        container.setLifecycleOwner(owner)
         val compose = ComposeView(act).apply {
-            setLifecycleOwner(LifecycleOwnerProvider.lifecycleOwner)
+            setLifecycleOwner(owner)
             setContent {
                 InjectedUiTheme(darkTheme = ThemeSettings.themeMode.resolve()) {
                     GroupDigestButton(unread.value) {

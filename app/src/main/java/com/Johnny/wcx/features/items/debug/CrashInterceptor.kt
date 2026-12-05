@@ -18,7 +18,9 @@ object CrashInterceptor : SwitchFeature() {
 
     override fun onEnable() {
         JavaCrashHandler.install()
-        checkPendingCrash()
+        // v349 起 onEnable 由后台线程调用：崩溃检查里的 Toast 和 Activity 轮询
+        // 都必须在主线程，放后台会抛 "Can't toast on a thread that has not called Looper.prepare()"。
+        android.os.Handler(android.os.Looper.getMainLooper()).post { checkPendingCrash() }
     }
 
     private fun checkPendingCrash() {
