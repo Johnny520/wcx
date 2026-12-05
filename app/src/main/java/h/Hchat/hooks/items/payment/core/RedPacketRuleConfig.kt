@@ -591,6 +591,11 @@ object RedPacketRuleConfig {
 }
 
 private fun RedPacketRuleTemplate.toEffective(name: String, legacy: RedPacketEffectiveRule): RedPacketEffectiveRule {
+    // 模板没有单独填关键词时沿用全局关键词过滤：全局填了屏蔽词、但当前命中模板规则，
+    // 之前会被模板的默认值（无限制）覆盖掉，表现就是「填了屏蔽关键词照样抢」。
+    val inheritGlobalKeyword = keywordMode == 0 && keywords.isBlank()
+    val effectiveKeywordMode = if (inheritGlobalKeyword) legacy.keywordMode else keywordMode
+    val effectiveKeywords = if (inheritGlobalKeyword) legacy.keywords else keywords
     return RedPacketEffectiveRule(
         sourceName = name.ifBlank { this.name },
         enabled = enabled,
@@ -600,11 +605,12 @@ private fun RedPacketRuleTemplate.toEffective(name: String, legacy: RedPacketEff
         randomMinMs = randomMinMs,
         randomMaxMs = randomMaxMs,
         skipSelf = skipSelf,
-        listMode = 0,
-        whitelist = "",
-        blacklist = "",
-        keywordMode = keywordMode,
-        keywords = keywords,
+        // 模板本身没有名单字段，白/黑名单始终取全局配置，不能被模板硬编码成「全部抢」。
+        listMode = legacy.listMode,
+        whitelist = legacy.whitelist,
+        blacklist = legacy.blacklist,
+        keywordMode = effectiveKeywordMode,
+        keywords = effectiveKeywords,
         quietEnabled = quietEnabled,
         quietStartSecond = quietStartSecond,
         quietEndSecond = quietEndSecond,

@@ -332,7 +332,15 @@ public class RedPacketHooker {
         String my = sFastMyWxid;
         if (TextUtils.isEmpty(my)) my = getLoginWxid();
         RedPacketEffectiveRule rule = resolveRule(sender, talker, nativeUrl);
-        return filter.getRejectReason(sender, talker, content, exclusiveRecvUser, my, rule);
+        String result = filter.getRejectReason(sender, talker, content, exclusiveRecvUser, my, rule);
+        if (rule.getKeywordMode() != 0 || result != null) {
+            logx("判定: " + (result == null ? "放行" : result)
+                    + " kwMode=" + rule.getKeywordMode()
+                    + " kw=[" + rule.getKeywords() + "]"
+                    + " text=[" + RedPacketParser.redPacketKeywordText(content) + "]"
+                    + " rule=" + rule.getSourceName());
+        }
+        return result;
     }
 
     private boolean shouldFilterRedBag(String nativeUrl) {
@@ -373,6 +381,7 @@ public class RedPacketHooker {
             notificationCenter.notifyReceived(amount, talker, nativeUrl, rule);
             announcer.announceReceived(amount, talker, nativeUrl, rule);
             autoReply.replyAfterGrabbed(nativeUrl, talker, amount, selfSent);
+            if (!selfSent) recordWcxStats(amount, talker, nativeUrl);
         } finally {
             state.finishDetectedPacket(nativeUrl);
         }
@@ -397,8 +406,26 @@ public class RedPacketHooker {
             announcer.announceReceived(amount, talker, nativeUrl, rule);
             autoReply.replyAfterGrabbed(nativeUrl, talker, amount, false);
             wishSender.sendFromOpenResult(sendId, jsonObj);
+            recordWcxStats(amount, talker, sendId);
         } finally {
             state.finishDetectedPacket(nativeUrl);
+        }
+    }
+
+    /**
+     * 把抢到的金额写入本模块的统计库（幂等：同一个红包的重复回调由唯一索引挡掉）。
+     * 统计关闭或金额解析失败时静默跳过，绝不影响抢红包主流程。
+     */
+    private void recordWcxStats(String amount, String talker, String redPacketId) {
+        try {
+            if (!com.Johnny.wcx.features.items.payment.stats.RedPacketStatsManager.INSTANCE.isEnabled()) return;
+            if (TextUtils.isEmpty(amount)) return;
+            double money = Double.parseDouble(amount.replaceAll("[^0-9.]", ""));
+            if (money <= 0) return;
+            com.Johnny.wcx.features.items.payment.stats.RedPacketStatsManager.INSTANCE.addSuccessRecord(
+                null, talker, money, "红包", System.currentTimeMillis(), redPacketId);
+        } catch (Throwable ignored) {
+            // 统计失败不影响抢红包
         }
     }
 

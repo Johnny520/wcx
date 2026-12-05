@@ -72,59 +72,67 @@ object WeContactPrefsScreenApi : ApiFeature() {
             it.reflekt().apply {
                 firstMethod { name = "initView" }
                     .hookAfter {
-                        val adapterInstance = adapterField.get(thisObject as Activity)
+                    runCatching {
 
-                        // 先收集所有 provider 的条目，再按「注入区置顶」标记稳定排序：
-                        // 标记过的排最前，其余保持 providers 的顺序。
-                        val collected = mutableListOf<PreferenceItem>()
-                        for (provider in providers) {
-                            try {
-                                collected += provider.getContactInfoItem(thisObject as Activity)
-                            } catch (ex: Exception) {
-                                WeLogger.e(
-                                    TAG,
-                                    "provider ${provider.javaClass.name} threw while providing contact info item",
-                                    ex
-                                )
+                            val adapterInstance = adapterField.get(thisObject as Activity)
+
+                            // 先收集所有 provider 的条目，再按「注入区置顶」标记稳定排序：
+                            // 标记过的排最前，其余保持 providers 的顺序。
+                            val collected = mutableListOf<PreferenceItem>()
+                            for (provider in providers) {
+                                try {
+                                    collected += provider.getContactInfoItem(thisObject as Activity)
+                                } catch (ex: Exception) {
+                                    WeLogger.e(
+                                        TAG,
+                                        "provider ${provider.javaClass.name} threw while providing contact info item",
+                                        ex
+                                    )
+                                }
                             }
-                        }
-                        val ordered = collected.sortedBy {
-                            if (it.position == POSITION_TOP_OF_INJECTED) 0 else 1
-                        }
+                            val ordered = collected.sortedBy {
+                                if (it.position == POSITION_TOP_OF_INJECTED) 0 else 1
+                            }
 
-                        for (item in ordered) {
-                            try {
-                                    val pref = prefConstructor.newInstance(thisObject as Context)
-                                    setKeyMethod.invoke(pref, item.key)
-                                    setTitleMethod.invoke(pref, item.title)
-                                    item.summary?.let { summary -> setSummaryMethod.invoke(pref, summary) }
-                                    // position < 0 表示追加到末尾；大于现有条目数时夹到末尾，
-                                    // 避免 IndexOutOfBounds 把整行吞掉。
-                                    // 注意 ?.count 是可空的，必须补 ?: 0，否则 count 变成 Int?
-                                    // 后面 coerceIn 会类型不匹配（之前的编译失败就是这里）。
-                                    val count = runCatching { (adapterInstance as? BaseAdapter)?.count ?: 0 }
-                                        .getOrDefault(0)
-                                    var pos = if (item.position < 0) count
-                                    else item.position.coerceIn(0, count)
-                                    for (part in item.afterKeyParts) {
-                                        val idx = findPreferenceIndex(adapterInstance, count, part)
-                                        if (idx >= 0) {
-                                            pos = (idx + 1).coerceIn(0, count)
-                                            break
+                            for (item in ordered) {
+                                try {
+                                        val pref = prefConstructor.newInstance(thisObject as Context)
+                                        setKeyMethod.invoke(pref, item.key)
+                                        setTitleMethod.invoke(pref, item.title)
+                                        item.summary?.let { summary -> setSummaryMethod.invoke(pref, summary) }
+                                        // position < 0 表示追加到末尾；大于现有条目数时夹到末尾，
+                                        // 避免 IndexOutOfBounds 把整行吞掉。
+                                        // 注意 ?.count 是可空的，必须补 ?: 0，否则 count 变成 Int?
+                                        // 后面 coerceIn 会类型不匹配（之前的编译失败就是这里）。
+                                        val count = runCatching { (adapterInstance as? BaseAdapter)?.count ?: 0 }
+                                            .getOrDefault(0)
+                                        var pos = if (item.position < 0) count
+                                        else item.position.coerceIn(0, count)
+                                        for (part in item.afterKeyParts) {
+                                            val idx = findPreferenceIndex(adapterInstance, count, part)
+                                            if (idx >= 0) {
+                                                pos = (idx + 1).coerceIn(0, count)
+                                                break
+                                            }
                                         }
-                                    }
-                                    addPreferenceMethod.invoke(adapterInstance, pref, pos)
-                            } catch (ex: Exception) {
-                                WeLogger.e(TAG, "failed to add contact info item ${item.key}", ex)
+                                        addPreferenceMethod.invoke(adapterInstance, pref, pos)
+                                } catch (ex: Exception) {
+                                    WeLogger.e(TAG, "failed to add contact info item ${item.key}", ex)
+                                }
                             }
-                        }
+                    
+                    }.onFailure {
+                        WeLogger.e(TAG, "inject contact prefs failed (不得打断微信 initView)", it)
                     }
-
+                }
                 firstMethod {
                     name = "onPreferenceTreeClick"
                 }.hookBefore {
                     val preference = args[1] ?: return@hookBefore
-                    val key = prefKeyField.get(preference) as? String ?: return@hookBefore
+                    // 这里的反射一旦抛异常会顺着 Xposed 传播进微信的点击分发，
+                    // 表现就是「将名片转发给朋友」等原生命令点了完全没反应——必须保护并放行。
+                    val key = runCatching { prefKeyField.get(preference) as? String }.getOrNull()
+                        ?: return@hookBefore
                     for (provider in providers) {
                         try {
                             if (provider.onItemClick(thisObject as Activity, key)) {

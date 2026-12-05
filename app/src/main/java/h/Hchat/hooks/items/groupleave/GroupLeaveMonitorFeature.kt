@@ -23,6 +23,8 @@ class GroupLeaveMonitorFeature : BaseFeature() {
             trackSubscription(subscription)
         }
         subscribe(Events.DexReady::class.java) {
+            // 装 Feature 时微信 API 可能还没解析（chatroomChanges 为 null），这里补订一次。
+            runtime.install { subscription -> trackSubscription(subscription) }
             runtime.preloadSnapshots()
         }
     }

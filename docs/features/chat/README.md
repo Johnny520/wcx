@@ -84,3 +84,6 @@
 - 长按智能回复 — 消息长按菜单添加「智能回复」: AI 生成多条备选回复, 点击直接发送 (需在设置中配置 OpenAI 兼容接口与 API Key)
 - [防撤回](anti-message-recall.md) — 阻止撤回消息
 - 隐藏消息头像 — 隐藏消息的用户头像 (Telegram 风格)
+- [消息截图](message-screenshot.md) — 长按消息可把这一条截成图片保存
+- [消息推送](message-webhook.md) — 把收到的消息以 JSON POST 到自建 Webhook
+- [拍一拍自动回复](nudge-auto-reply.md) — 别人拍一拍你时自动回一句，可设置文案、冷却与是否在群聊生效

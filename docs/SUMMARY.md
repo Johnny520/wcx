@@ -53,6 +53,8 @@
 * [左划引用消息](features/chat/swipe-to-quote.md)
 * [显隐全部对话](features/chat/toggle-all-conversations-visibility.md)
 * [虚拟视频通话](features/chat/virtual-voip-video.md)
+* [消息截图](features/chat/message-screenshot.md)
+* [消息推送](features/chat/message-webhook.md)
 
 ## 聊天输入栏菜单
 
@@ -80,14 +82,25 @@
 * [圆角头像](features/contacts/round-avatars.md)
 * [显示微信 ID](features/contacts/show-wx-id-in-contact-details.md)
 * [分裂群组](features/contacts/split-group-chats.md)
+* [群聊管理](features/contacts/group-chat-manage.md)
+* [进群自动移出](features/contacts/group-auto-kick.md)
+* [群广告清理](features/contacts/group-ad-kick.md)
+* [群管理命令](features/contacts/group-admin-command.md)
+* [群协管](features/contacts/group-moderators.md)
+* [群邀请统计](features/contacts/group-invite-stats.md)
+* [群签到](features/contacts/group-check-in.md)
+* [群活跃统计](features/contacts/group-stats.md)
+* [群成员导出](features/contacts/group-member-export.md)
 
 ## 批量操作
 
 * [分类概览](features/batch/README.md)
+* [通讯录导出](features/batch/contact-export.md)
 
 ## 朋友圈
 
 * [分类概览](features/moments/README.md)
+* [朋友圈导出](features/moments/moments-export.md)
 * [拦截朋友圈删除](features/moments/anti-moments-delete.md)
 * [朋友圈伪集赞](features/moments/fake-moments-likes.md)
 * [朋友圈底部详细信息](features/moments/display-details.md)
@@ -152,6 +165,8 @@
 
 * [分类概览](features/notifications/README.md)
 * [通知进化](features/notifications/notifications-evolved.md)
+* [消息语音播报](features/notifications/tts-announce.md)
+* [通知免打扰](features/notifications/notify-quiet.md)
 
 ## 公众号
 
@@ -194,6 +209,7 @@
 ## 脚本（Java）
 
 * [分类概览](features/scripting_java/README.md)
+* [Java 脚本 API](script-api.md)
 
 ## 调试
 
@@ -220,3 +236,4 @@
 
 * [分类概览](features/easter_egg/README.md)
 * [愚人节彩蛋](features/easter_egg/april-fools.md)
+* [拍一拍自动回复](features/chat/nudge-auto-reply.md)

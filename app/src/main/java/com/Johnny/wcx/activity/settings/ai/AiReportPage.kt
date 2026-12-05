@@ -57,6 +57,7 @@ internal fun AiReportPage() {
     var detail by remember { mutableStateOf<DailyReport?>(null) }
     var autoEnabled by remember { mutableStateOf(DailyReportScheduler.isEnabled) }
     var hour by remember { mutableStateOf(DailyReportScheduler.hour) }
+    var deleteTarget by remember { mutableStateOf<DailyReport?>(null) }
 
     fun reload() {
         scope.launch {
@@ -69,6 +70,18 @@ internal fun AiReportPage() {
     }
 
     LaunchedEffect(Unit) { reload() }
+
+    /** 删除某一天的总结（文件即删，删完刷新列表；删的是今天就把卡片恢复成「还没生成」）。 */
+    fun deleteReport(report: DailyReport) {
+        scope.launch {
+            withContext(Dispatchers.IO) { DailyReportStore.delete(report.dateKey) }
+            if (report.dateKey == DailyReportStore.todayKey()) today = null
+            if (detail?.dateKey == report.dateKey) detail = null
+            deleteTarget = null
+            reload()
+            showToast(context, "已删除 ${report.dateKey}")
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -130,6 +143,7 @@ internal fun AiReportPage() {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ActionPill("查看全文") { detail = report }
+                    ActionPill("删除", danger = true) { deleteTarget = report }
                     ActionPill("重新生成") {
                         generating = true
                         DailyReportScheduler.runNow { message ->
@@ -207,6 +221,15 @@ internal fun AiReportPage() {
                                     maxLines = 1,
                                 )
                             }
+                            Text(
+                                text = "删除",
+                                fontSize = 12.sp,
+                                color = WxPalette.Danger,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { deleteTarget = report }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
                             Text("›", fontSize = 13.sp, color = WxPalette.textTertiary())
                         }
                         if (index != history.lastIndex) {
@@ -219,6 +242,28 @@ internal fun AiReportPage() {
                             ) {}
                         }
                     }
+                }
+            }
+        }
+    }
+
+    val pendingDelete = deleteTarget
+    if (pendingDelete != null) {
+        ScrimDialog(
+            show = true,
+            onDismissRequest = { deleteTarget = null },
+            title = "删除总结",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "确定删除 ${pendingDelete.dateKey} 的总结吗？删除后不可恢复。",
+                    fontSize = 13.sp,
+                    color = WxPalette.textPrimary(),
+                    lineHeight = 19.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionPill("取消") { deleteTarget = null }
+                    ActionPill("删除", danger = true) { deleteReport(pendingDelete) }
                 }
             }
         }
@@ -238,21 +283,24 @@ internal fun AiReportPage() {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(shown.body, fontSize = 13.sp, color = WxPalette.textPrimary(), lineHeight = 20.sp)
-                ActionPill("关闭") { detail = null }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionPill("关闭") { detail = null }
+                    ActionPill("删除这份", danger = true) { deleteTarget = shown }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ActionPill(text: String, onClick: () -> Unit) {
+private fun ActionPill(text: String, danger: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(WxPalette.primarySoft())
+            .background(if (danger) WxPalette.DangerSoft else WxPalette.primarySoft())
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        Text(text, fontSize = 12.sp, color = WxPalette.Primary)
+        Text(text, fontSize = 12.sp, color = if (danger) WxPalette.Danger else WxPalette.Primary)
     }
 }

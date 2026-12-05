@@ -94,6 +94,9 @@ object SportLikeAll : ClickableFeature(), IResolveDex {
     private const val STATE_NOT_LIKED = 0
     private const val STATE_LIKED = 1
 
+    /** 微信未同步排行榜时的默认值（3）：未知不等于「已赞」，要尝试点赞。 */
+    private const val UNKNOWN_LIKE_STATE = 3
+
     private const val SCENE_TIMEOUT_MS = 6_000L
     private const val MAX_SEND_RETRY = 2
     private const val FAB_TAG = "WCX_SPORT_LIKE_ALL_FAB"
@@ -314,16 +317,25 @@ object SportLikeAll : ClickableFeature(), IResolveDex {
 
         val seen = HashSet<String>()
         val rows = ArrayList<RankRow>()
+        var skippedLiked = 0
+        var stateUnknown = 0
         for (record in records) {
             val username = record["username"].asTrimmedString()
             if (username.isEmpty()) continue
             if (self.isNotEmpty() && username == self) continue
-            val state = record["selfLikeState"].asIntOrNull() ?: continue
-            if (state != STATE_NOT_LIKED) continue
+            // 只跳过明确「已点赞」的行：0=未赞、2=加载中、3=默认未知都尝试点赞。
+            // 排行榜要先打开一次微信运动才会同步，未同步时整表都是 3，
+            // 旧逻辑严格只要 0 → 一个人都选不出来，提示「没有可点赞的好友」。
+            val state = record["selfLikeState"].asIntOrNull() ?: UNKNOWN_LIKE_STATE
+            if (state == STATE_LIKED) {
+                skippedLiked++
+                continue
+            }
+            if (state != STATE_NOT_LIKED) stateUnknown++
 
+            // rankID 只用于排序优先级，不再硬过滤：排行榜刷新后 rankID 会变，
+            // 旧逻辑会把整张表过滤成空。
             val rankId = record["rankID"].asTrimmedString()
-            if (preferRank.isNotEmpty() && rankId.isNotEmpty() && rankId != preferRank) continue
-
             val appUsername = record["appusername"].asTrimmedString().ifBlank { preferApp }
             if (!seen.add(username)) continue
 
@@ -338,11 +350,15 @@ object SportLikeAll : ClickableFeature(), IResolveDex {
                 )
             )
         }
+        if (preferRank.isNotEmpty() && rows.size > 1) {
+            rows.sortByDescending { if (it.rankId == preferRank) 1 else 0 }
+        }
 
         WeLogger.i(
             TAG,
-            "排行表共 ${records.size} 行，未点赞且可处理 ${rows.size} 人" +
-                "（rankId=${preferRank.ifBlank { "<未捕获>" }}）"
+            "排行表共 ${records.size} 行，可点赞 ${rows.size} 人" +
+                "（已赞跳过 $skippedLiked，状态未知 $stateUnknown，" +
+                "rankId=${preferRank.ifBlank { "<未捕获>" }}）"
         )
         return rows
     }
@@ -379,7 +395,7 @@ object SportLikeAll : ClickableFeature(), IResolveDex {
             }
             withContext(Dispatchers.Main) {
                 if (rows.isEmpty()) {
-                    showToastSafe("没有可点赞的好友（排行数据为空或已全部点赞）")
+                    showToastSafe("没有可点赞的好友：请先打开一次「微信运动 → 排行榜」同步数据，或好友已全部点赞过")
                     return@withContext
                 }
                 beginSession(rows)

@@ -79,6 +79,30 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
         mutableListOf()
     }
 
+    /**
+     * 供其他功能调用：把一个成员加入本群的本地屏蔽名单。
+     *
+     * @param hide true=完全隐藏（消息不落库），false=静默（保留在日志里可回看）
+     */
+    fun blockMember(groupId: String, wxId: String, hide: Boolean = true): Boolean = synchronized(this) { runCatching {
+        if (groupId.isBlank() || wxId.isBlank()) return false
+        val rules = loadRules()
+        val idx = rules.indexOfFirst { it.g == groupId }
+        if (idx >= 0) {
+            val rule = rules[idx]
+            if (wxId in rule.u) return true
+            rules[idx] = rule.copy(u = rule.u + wxId, m = if (hide) MODE_HIDE else rule.m)
+        } else {
+            rules.add(GroupRule(g = groupId, u = listOf(wxId), m = if (hide) MODE_HIDE else MODE_SILENT))
+        }
+        saveRules(rules)
+        WeLogger.i(TAG, "blockMember wxId=$wxId group=$groupId hide=$hide")
+        true
+    }.getOrElse {
+        WeLogger.e(TAG, "blockMember failed", it)
+        false
+    } }
+
     private fun saveRules(rules: List<GroupRule>) {
         runCatching { WePrefs.putString(KEY_RULES, json.encodeToString(rules)) }
             .onFailure { WeLogger.e(TAG, "保存屏蔽规则失败", it); showToast("保存失败：" + it.message) }

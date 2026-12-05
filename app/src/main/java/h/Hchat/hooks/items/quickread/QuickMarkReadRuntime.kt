@@ -412,7 +412,11 @@ object QuickMarkReadRuntime {
                 FindMethod().apply {
                     matcher(
                         MethodMatcher().apply {
-                            usingEqStrings("updateUnreadByTalker %s", "unReadMuteCount", "atCount")
+                            // 8.0.80 重描：旧锚点 updateUnreadByTalker %s / unReadMuteCount 已被微信
+                            // 从 dex 里删除（string_ids 都检索不到）。ConversationStorage.markRead
+                            // 是唯一同时引用「TAG + atCount + UnReadInvite」三个串的方法（8.0.80
+                            // dex 直扫验证），形状 (String)->Z 非静态实例方法，由下方校验兜底。
+                            usingEqStrings("MicroMsg.ConversationStorage", "atCount", "UnReadInvite")
                         }
                     )
                 }

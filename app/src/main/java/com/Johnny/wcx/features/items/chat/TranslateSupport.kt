@@ -97,7 +97,13 @@ object TranslateSupport {
 
     // ─── AI 配置 ──────────────────────────────────────────────────────────────
 
-    data class AiConfig(val apiUrl: String, val apiKey: String, val model: String) {
+    data class AiConfig(
+        val apiUrl: String,
+        val apiKey: String,
+        val model: String,
+        /** 图片请求用的模型；空 = 用 [model]。 */
+        val visionModel: String = "",
+    ) {
         val isUsable: Boolean get() = apiKey.isNotBlank() && apiUrl.isNotBlank()
     }
 
@@ -111,7 +117,12 @@ object TranslateSupport {
     fun aiConfig(): AiConfig {
         val unified = runCatching {
             if (AiSettings.isConfigured) {
-                AiConfig(apiUrl = AiSettings.chatUrl, apiKey = AiSettings.apiKey, model = AiSettings.model)
+                AiConfig(
+                    apiUrl = AiSettings.chatUrl,
+                    apiKey = AiSettings.apiKey,
+                    model = AiSettings.model,
+                    visionModel = AiSettings.visionModel,
+                )
             } else {
                 null
             }
@@ -131,13 +142,17 @@ object TranslateSupport {
      * 已经带 `/chat/completions` 或 `/completions` 的原样返回。
      */
     fun normalizeApiUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
+        // 与主链路（AiConfig）用同一套规则：用户填 base 地址（如 https://xxx/v1）即可，
+        // 路径按 OpenAI 规范补全，不再各功能各写一套。
+        runCatching { AiSettings.chatUrlCandidates(trimmed).firstOrNull() }
+            .getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        val t = trimmed.trimEnd('/')
         return when {
-            trimmed.endsWith("/chat/completions", ignoreCase = true) -> trimmed
-            trimmed.endsWith("/completions", ignoreCase = true) -> trimmed
-            trimmed.endsWith("/v1", ignoreCase = true) -> "$trimmed/chat/completions"
-            else -> "$trimmed/v1/chat/completions"
+            t.endsWith("/chat/completions", ignoreCase = true) -> t
+            t.endsWith("/completions", ignoreCase = true) -> t
+            else -> "$t/chat/completions"
         }
     }
 
@@ -211,6 +226,9 @@ object TranslateSupport {
         config: AiConfig = aiConfig(),
         timeoutMs: Long = TIMEOUT_MS,
     ): Result<String> {
+        if (!AiSettings.isMasterEnabled) {
+            return Result.failure(IOException(AiSettings.MASTER_DISABLED_MESSAGE))
+        }
         if (!config.isUsable) {
             return Result.failure(
                 IOException("未配置 AI 接口，请先到「AI 自动回复」里填写接口地址与 API Key")
@@ -265,6 +283,9 @@ object TranslateSupport {
         config: AiConfig = aiConfig(),
         timeoutMs: Long = 60_000L,
     ): Result<String> {
+        if (!AiSettings.isMasterEnabled) {
+            return Result.failure(IOException(AiSettings.MASTER_DISABLED_MESSAGE))
+        }
         if (!config.isUsable) {
             return Result.failure(IOException("未配置 AI 接口，请先到「AI 助手 → 设置 → AI 接口」填写"))
         }
@@ -273,7 +294,7 @@ object TranslateSupport {
         val base64 = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)
         val body = runCatching {
             buildJsonObject {
-                put("model", config.model.ifBlank { "deepseek-chat" })
+                put("model", config.visionModel.ifBlank { config.model }.ifBlank { "gpt-4o" })
                 put("temperature", 0.2)
                 put("messages", buildJsonArray {
                     if (systemPrompt.isNotBlank()) {

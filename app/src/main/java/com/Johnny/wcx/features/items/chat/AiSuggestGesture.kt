@@ -15,6 +15,7 @@ import com.Johnny.wcx.features.ai.AiConfig
 import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import com.Johnny.wcx.utils.hookBeforeDirectly
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
 import de.robv.android.xposed.XC_MethodHook
@@ -96,24 +97,21 @@ object AiSuggestGesture : ApiFeature() {
     /** 消息类型 → 是否带 `field_talker`。 */
     private val messageTypes = HashMap<Class<*>, Boolean>()
 
+    /**
+     * 双击手势已整体取消（v349）。
+     *
+     * 用户反馈：聊天页双击会和微信自己的操作打架（选词、放大图片），而且「双击建议」
+     * 只是针对好友档案的一个场景，不如统一收进长按菜单。现在 AI 工作台从
+     * 「长按任意消息 → 菜单 → AI 助手」进入，这里不再挂任何 hook。
+     */
     override fun onEnable() {
-        hookTouch("android.app.Activity")
-        hookTouch(MMF_ACTIVITY_CLASS)
-
-        // 切换会话时收起上一张卡片：聊天页是同一个 Activity 里的 Fragment，换会话不触发
-        // Activity 的 pause，浮层不会自己消失，否则会一直盖在新会话上。
-        // 输入栏每次进会话都会重新附着（QuickBackToBottom 依赖同一行为），用它做信号。
-        runCatching {
-            ChatFooter::class.reflekt().firstMethodOrNull { name = "onAttachedToWindow" }?.hookAfter {
-                if (thisObject is ChatFooter) AiSuggestOverlay.dismiss()
-            }
-        }.onFailure { WeLogger.w(TAG, "ChatFooter.onAttachedToWindow hook 失败", it) }
+        WeLogger.i(TAG, "双击手势已取消，AI 工作台改由消息长按菜单打开")
     }
 
     private fun hookTouch(className: String) {
         // 总开关关掉就不挂 hook：分发路径上每条触摸都要跑，不值得挂着再判断。
-        if (!AiConfig.isSuggestGestureEnabled) {
-            WeLogger.i(TAG, "双击建议已关闭，跳过手势挂载（$className）")
+        if (!AiConfig.isMasterEnabled || !AiConfig.isSuggestGestureEnabled) {
+            WeLogger.i(TAG, "双击建议已关闭（或 AI 助手总开关已关），跳过手势挂载（$className）")
             return
         }
         val method = runCatching {
@@ -127,7 +125,7 @@ object AiSuggestGesture : ApiFeature() {
 
     private fun handleTouch(param: XC_MethodHook.MethodHookParam) {
         // 设置里关掉后立即生效：hook 已挂上也不必等重启，读一次内存里的开关即可。
-        if (!AiConfig.isSuggestGestureEnabled) return
+        if (!AiConfig.isMasterEnabled || !AiConfig.isSuggestGestureEnabled) return
         val activity = param.thisObject as? Activity ?: return
         val event = param.args.getOrNull(0) as? MotionEvent ?: return
         if (activity.isFinishing || activity.isDestroyed) return
@@ -169,60 +167,18 @@ object AiSuggestGesture : ApiFeature() {
             WeLogger.d(TAG, "双击：没有解析到会话（输入栏=${footer != null}）")
             return
         }
-        if (AiSuggestOverlay.isShowingFor(talker)) return
-        // 切换会话后上一张卡片还挂在同一个 Activity 上，先收起，避免串到别人身上。
-        if (AiSuggestOverlay.isShowingOtherThan(talker)) AiSuggestOverlay.dismiss()
-
         lastTriggerAt = now
-        WeLogger.d(TAG, "双击：$talker")
+        WeLogger.d(TAG, "双击打开 AI 工作台：$talker")
 
+        // 会话名与是否群聊要读库，放后台算，算完回主线程弹面板。
+        // 不再要求好友档案已就绪：工作台对私聊、群聊都可用。
         worker.execute(
             Runnable {
-                val profile = AiProfileStore.readProfile(talker)
-                if (profile == null) {
-                    // 没有档案就不响应：这是「对已有档案的好友补一句话」的快捷入口，不是建档入口。
-                    WeLogger.d(TAG, "$talker 没有 AI 档案，忽略")
-                    return@Runnable
-                }
-                // 整理 / 审查期间档案只读，建议与解读都会读一份写了一半的档案，必须拒绝。
-                // 但双击不能「毫无反应」—— 在那个位置弹一枚胶囊，说清楚现在为什么不可用。
-                //
-                // 判定走 AiRunState：它额外看内存里的 running 集合。写流水线是「先占位、
-                // 再落盘 auditing/state」，只看档案字段会漏掉中间那几毫秒 —— 那时双击会先
-                // 弹一个加载胶囊，随后才被建议引擎拒掉。
-                if (AiRunState.isBusy(talker, profile)) {
-                    val auditing = profile.auditing || AiProfileAudit.isRunning(talker)
-                    val text = if (auditing) "正在审查档案，暂不可用" else "正在整理档案，暂不可用"
-                    WeLogger.d(TAG, "双击：$talker 忙碌中（$text）")
-                    activity.runOnUiThread {
-                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                        AiSuggestOverlay.showNotice(activity, text)
-                    }
-                    return@Runnable
-                }
-                if (profile.state != AiProfileState.READY) {
-                    WeLogger.d(TAG, "$talker 档案未就绪（${profile.state}）")
-                    toast(activity, "档案还没整理好，先在 AI 页开始整理")
-                    return@Runnable
-                }
-                // 智能建议是按好友开启的：没开就什么都不做（连胶囊都不弹，避免变相提醒）。
-                if (!profile.smartSuggest) {
-                    WeLogger.d(TAG, "$talker 未开启智能建议，忽略")
-                    return@Runnable
-                }
-                // 胶囊里显示对方名字：双击后第一眼就能确认绑到了哪个会话。
-                val title = profile.remark.ifBlank { profile.nickname }.ifBlank { talker }
-                activity.runOnUiThread {
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (AiSuggestOverlay.isShowingFor(talker)) return@runOnUiThread
-                    // 提示音放在确认要弹卡片之后：没档案、档案未就绪时不该响。
-                    AiCueSound.play()
-                    AiSuggestOverlay.show(
-                        activity = activity,
-                        talker = talker,
-                        title = title,
-                    )
-                }
+                val isGroup = talker.isGroupChatWxId
+                val title = runCatching { AiDigestSource.displayName(talker) }
+                    .getOrNull()?.takeIf { it.isNotBlank() } ?: talker
+                AiCueSound.play()
+                AiWorkbench.show(activity, talker, title, isGroup)
             },
         )
     }

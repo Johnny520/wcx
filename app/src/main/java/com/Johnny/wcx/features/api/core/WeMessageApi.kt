@@ -733,6 +733,13 @@ object WeMessageApi : ApiFeature(), IResolveDex {
     }
 
     fun revokeMsg(msgInfo: MessageInfo): Boolean {
+        // 护栏：微信的撤回协议只接受「自己发出的、2 分钟内的」消息。
+        // 对他人消息调用一定失败，这里直接拒绝，避免上层误以为撤回成功。
+        val isSelf = runCatching { msgInfo.isSelfSender }.getOrDefault(false)
+        if (!isSelf) {
+            WeLogger.w(TAG, "revoke skipped: not self sender, msgSvrId=${runCatching { msgInfo.serverId }.getOrDefault(0L)}")
+            return false
+        }
         return try {
             WeLogger.i(TAG, "revoking message: msgSvrId=${msgInfo.serverId}")
             val netScene = ctorNetSceneRevokeMsg.newInstance(msgInfo.instance, "你撤回了一条消息", "")

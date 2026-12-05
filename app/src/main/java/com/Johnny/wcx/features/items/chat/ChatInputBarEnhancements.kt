@@ -27,6 +27,7 @@ import com.Johnny.wcx.features.api.ui.WeCurrentConversationApi
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.features.items.chat.panel.selectAndSendVoice
+import com.Johnny.wcx.features.items.chat_input_bar_menu.SendCardMessage
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -75,22 +76,12 @@ object ChatInputBarEnhancements : SwitchFeature(), IResolveDex {
                                 icon = MaterialSymbols.Outlined.Send_time_extension,
                                 label = "发送卡片消息"
                             ) {
+                                // 统一走 SendCardMessage：输入框为空时弹表单（标题/描述/图片网址），
+                                // 输入框里已是完整 <appmsg> XML 时原样发送。
+                                // 老实现直接读输入框，空了只提示「输入内容为空!」，点了像没反应。
                                 onDismiss()
-                                val currentConv = WeCurrentConversationApi.value
-                                val content = chatFooter.lastText
-
-                                if (content.isEmpty()) {
-                                    showToast("输入内容为空!")
-                                    return@ActionItem
-                                }
-
-                                val isSuccess = WeMessageApi.sendXmlAppMsg(currentConv, content)
-                                if (!isSuccess) {
-                                    showToast("发送卡片消息失败, 请检查格式")
-                                    return@ActionItem
-                                }
-
-                                chatFooter.lastText = ""
+                                runCatching { SendCardMessage.openComposer(context, chatFooter) }
+                                    .onFailure { showToast("打开卡片消息表单失败：${it.message ?: "未知错误"}") }
                             }
                         }
 

@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.Johnny.wcx.features.items.chat.AiAutoDigestSender
+import com.Johnny.wcx.features.items.ai.GroupDigestEntry
 import com.Johnny.wcx.features.ai.AiConfig
 import com.Johnny.wcx.ai.AutoIncrementalScheduler
 import com.Johnny.wcx.features.items.chat.AiCueSound
@@ -59,6 +61,10 @@ internal fun AiCueSettings(
     var enabled by remember { mutableStateOf(AiConfig.isCueSoundEnabled) }
     var selectedId by remember { mutableStateOf(AiConfig.cueSoundId) }
     val selectedIndex = AiCueSound.Style.indexOf(selectedId)
+    var masterEnabled by remember { mutableStateOf(AiConfig.isMasterEnabled) }
+    var groupEntryEnabled by remember { mutableStateOf(GroupDigestEntry.isEntryEnabled) }
+    var autoDigestOn by remember { mutableStateOf(AiAutoDigestSender.isEnabled) }
+    var autoDigestHour by remember { mutableStateOf(AiAutoDigestSender.hour) }
 
     Column(
         modifier = Modifier
@@ -67,6 +73,21 @@ internal fun AiCueSettings(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // AI 助手总开关：一关全关 —— 双击建议、长按菜单里的 AI 工具、自动回复、归档提醒、
+        // 定时整理全部停用，也不再向接口发任何请求。各项自己的开关保留原值，重新打开后照旧生效。
+        SoftCard(contentPadding = 0) {
+            AiSwitchRow(
+                title = "AI 助手总开关",
+                subtitle = "关掉后双击建议、长按菜单里的 AI 工具、自动回复、归档提醒与定时整理全部停用，也不再发任何请求",
+                checked = masterEnabled,
+                onCheckedChange = {
+                    masterEnabled = it
+                    AiConfig.setMasterEnabled(it)
+                },
+                showDivider = false,
+            )
+        }
+
         // AI 接口配置：全模块只有这一处入口，功能自己的设置页不再重复放置地址/Key 输入框。
         SoftCard(contentPadding = 0) {
             AiConfigStatusRow(onClick = onOpenConfig)
@@ -161,6 +182,80 @@ internal fun AiCueSettings(
             }
         }
 
+        // 首页群总结入口：有人觉得它挡在标题栏右侧很碍事，但不想关掉整个 AI 助手。
+        SoftCard(contentPadding = 0) {
+            AiSwitchRow(
+                title = "首页群总结入口",
+                subtitle = "聊天首页标题栏右侧的群总结按钮；关掉后只用 AI 页「群组」里的入口",
+                checked = groupEntryEnabled,
+                enabled = masterEnabled,
+                onCheckedChange = {
+                    groupEntryEnabled = it
+                    GroupDigestEntry.setEntryEnabled(it)
+                },
+                showDivider = false,
+            )
+        }
+
+        // 每天自动发总结：目标会话在工作台里选，这里只负责看状态 / 改时间 / 关掉。
+        var showAutoHour by remember { mutableStateOf(false) }
+        SoftCard(contentPadding = 0) {
+            AiSwitchRow(
+                title = "每天自动发总结",
+                subtitle = if (autoDigestOn) {
+                    "每天 $autoDigestHour 点把「${AiAutoDigestSender.targetTitle}」的总结图发进该会话"
+                } else {
+                    "想开启：到那个聊天里双击 → 工作台 →「每天自动发」"
+                },
+                checked = autoDigestOn,
+                enabled = masterEnabled,
+                onCheckedChange = { on ->
+                    autoDigestOn = on
+                    if (!on) AiAutoDigestSender.disable()
+                },
+                showDivider = autoDigestOn,
+            )
+            if (autoDigestOn) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAutoHour = true }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("发送时间", fontSize = 13.sp, color = WxPalette.textPrimary())
+                    Spacer(Modifier.weight(1f))
+                    Text("$autoDigestHour 点", fontSize = 13.sp, color = WxPalette.Accent)
+                    Text("  ›", fontSize = 13.sp, color = WxPalette.textTertiary())
+                }
+            }
+        }
+
+        if (showAutoHour) {
+            ScrimDialog(show = true, onDismissRequest = { showAutoHour = false }, title = "发送时间") {
+                AiAutoDigestSender.HOUR_OPTIONS.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                autoDigestHour = option
+                                AiAutoDigestSender.setHour(option)
+                                showAutoHour = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${option}点",
+                            fontSize = 14.sp,
+                            color = if (option == autoDigestHour) WxPalette.Primary else WxPalette.textPrimary(),
+                        )
+                    }
+                }
+            }
+        }
+
         // 档案自动整理：每天补一次新增聊天（默认关，会花额度）。
         var autoIncremental by remember { mutableStateOf(AutoIncrementalScheduler.isEnabled) }
         var autoHour by remember { mutableStateOf(AutoIncrementalScheduler.hour) }
@@ -169,6 +264,7 @@ internal fun AiCueSettings(
             AiSwitchRow(
                 title = "档案自动整理",
                 subtitle = "每天到点给已就绪的好友档案补一次新增聊天（默认关，会消耗额度）",
+                enabled = masterEnabled,
                 checked = autoIncremental,
                 onCheckedChange = {
                     autoIncremental = it
@@ -238,21 +334,28 @@ internal fun AiCueSettings(
         }
 
         // 需要用户决定的开关都在这一张卡里，不再散落在功能列表。
-        var gestureEnabled by remember { mutableStateOf(AiConfig.isSuggestGestureEnabled) }
         var summaryEnabled by remember { mutableStateOf(ChatAiSummary.isEnabled) }
         SoftCard(contentPadding = 0) {
-            AiSwitchRow(
-                title = "双击建议",
-                subtitle = "聊天页双击屏幕弹出 AI 建议卡（关掉后双击不响应）",
-                checked = gestureEnabled,
-                onCheckedChange = {
-                    gestureEnabled = it
-                    AiConfig.setSuggestGestureEnabled(it)
-                },
-            )
+            // 双击已取消：容易和微信自己的选词 / 放大图片冲突，统一走消息长按菜单。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("AI 工作台入口", fontSize = 15.sp, color = WxPalette.textPrimary())
+                    Text(
+                        text = "长按任意一条消息（文字/图片/语音/视频/小程序）→ 菜单里点「AI 助手」。双击已取消。",
+                        fontSize = 11.sp,
+                        color = WxPalette.textSecondary(),
+                    )
+                }
+            }
             AiSwitchRow(
                 title = "聊天记录 AI 总结",
                 subtitle = "聊天输入栏长按菜单里总结最近消息，接口同上",
+                enabled = masterEnabled,
                 checked = summaryEnabled,
                 onCheckedChange = {
                     summaryEnabled = it
@@ -267,6 +370,7 @@ internal fun AiCueSettings(
             AiSwitchRow(
                 title = "双击提示音",
                 subtitle = "聊天页双击触发 AI 建议时响一声",
+                enabled = masterEnabled,
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it

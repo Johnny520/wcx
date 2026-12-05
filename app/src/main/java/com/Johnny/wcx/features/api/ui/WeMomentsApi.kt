@@ -46,6 +46,7 @@ import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
 import java.io.InputStream
 import java.io.OutputStream
+import com.tencent.mm.protocal.protobuf.SnsObject
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -874,6 +875,184 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
     fun isDeleted(snsInfo: Any?): Boolean {
         val normalized = normalizeSnsInfo(snsInfo) ?: return false
         return normalized.reflekt().firstMethodOrNull { name = "isDeadSource"; parameters(); superclass() }?.invoke() as? Boolean == true
+    }
+
+    // ── 朋友圈库查询（SnsInfo / SnsObject 只在 SnsMicroMsg.db，主库 EnMicroMsg.db 没有这两张表） ──
+    //
+    // 以前自动点赞直接走 WeDatabaseApi.rawQuery，必然报 `no such table: SnsInfo`。
+    // 这里先拿 SnsCore.getSnsInfoStorage() 的实例，再按行为签名 ((String, String[]) -> Cursor)
+    // 找到真正的库对象（8.0.x 里它是被混淆的封装类，方法名不可预期），最后反射调 rawQuery。
+    @Volatile
+    private var snsDbResolved: Any? = null
+
+    private fun rawQueryMethodOf(target: Any): Method? = runCatching {
+        val cursorCls = android.database.Cursor::class.java
+        target.javaClass.declaredMethods.firstOrNull { m ->
+            m.parameterCount == 2 &&
+                m.parameterTypes[0] == String::class.java &&
+                m.parameterTypes[1] == Array<String>::class.java &&
+                cursorCls.isAssignableFrom(m.returnType)
+        }?.apply { isAccessible = true }
+    }.getOrNull()
+
+    /** 返回 (库对象, rawQuery 方法)；定位失败返回 null。 */
+    @Suppress("UNCHECKED_CAST")
+    private fun resolveSnsDb(): Pair<Any, Method>? {
+        (snsDbResolved as? Pair<Any, Method>)?.let { return it }
+
+        val storage = runCatching {
+            val m = methodGetSnsInfoStorage.method
+            m.isAccessible = true
+            m.invoke(null)
+        }.getOrNull() ?: run {
+            WeLogger.w(TAG, "resolveSnsDb: getSnsInfoStorage() 不可用")
+            return null
+        }
+
+        // 情况一：SnsInfoStorage 自己就有 rawQuery（部分版本 B(String,String[]) -> Cursor）
+        rawQueryMethodOf(storage)?.let { m ->
+            val pair = storage to m
+            snsDbResolved = pair
+            return pair
+        }
+
+        // 情况二：库对象是 storage 的某个字段（类型随小版本变，只按行为匹配）
+        storage.javaClass.declaredFields.forEach { f ->
+            runCatching {
+                f.isAccessible = true
+                val v = f.get(storage) ?: return@runCatching
+                val m = rawQueryMethodOf(v) ?: return@runCatching
+                val pair = v to m
+                snsDbResolved = pair
+                return pair
+            }
+        }
+        WeLogger.w(TAG, "resolveSnsDb: storage 及其字段里都找不到 rawQuery")
+        return null
+    }
+
+    /** 朋友圈库是否已经能定位（失败过一次会被清缓存，允许下次重试）。 */
+    fun isSnsDbAvailable(): Boolean = resolveSnsDb() != null
+
+    /** 在朋友圈库执行查询；失败返回空列表（调用方可回退主库）。 */
+    fun querySnsDb(sql: String, args: Array<String>? = null): List<Map<String, Any?>> {
+        val (target, method) = resolveSnsDb() ?: return emptyList()
+        val cursor = runCatching { method.invoke(target, sql, args) as? android.database.Cursor }
+            .getOrNull() ?: run {
+            WeLogger.w(TAG, "querySnsDb: invoke 返回 null")
+            return emptyList()
+        }
+        return runCatching {
+            cursor.use { c ->
+                val out = ArrayList<Map<String, Any?>>(c.count)
+                while (c.moveToNext()) {
+                    val row = HashMap<String, Any?>()
+                    for (i in 0 until c.columnCount) {
+                        row[c.getColumnName(i)] = when (c.getType(i)) {
+                            android.database.Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
+                            android.database.Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i)
+                            android.database.Cursor.FIELD_TYPE_STRING -> c.getString(i)
+                            android.database.Cursor.FIELD_TYPE_BLOB -> c.getBlob(i)
+                            else -> null
+                        }
+                    }
+                    out += row
+                }
+                out
+            }
+        }.getOrElse {
+            WeLogger.w(TAG, "querySnsDb failed: ${it.message}")
+            snsDbResolved = null
+            emptyList()
+        }
+    }
+
+    // ── 伪评论 / 伪点赞：改写 attrBuf 并落库 ──
+
+    /** 在 SnsInfo 上找 attrBuf（字段名含 attr 优先，否则取内容最大的 byte[] 字段）。 */
+    private fun attrBufFieldOf(target: Any): Field? = runCatching {
+        val fields = generateSequence<Class<*>>(target.javaClass) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredFields.asSequence() }
+            .filter { it.type == ByteArray::class.java }
+            .onEach { it.isAccessible = true }
+            .toList()
+        fields.firstOrNull { it.name.contains("attr", ignoreCase = true) }
+            ?: fields.maxByOrNull {
+                runCatching { (it.get(target) as? ByteArray)?.size ?: 0 }.getOrDefault(0)
+            }
+    }.getOrNull()
+
+    /** SnsInfoStorage.update(long, SnsInfo) —— 方法名混淆，按参数签名找并缓存。 */
+    @Volatile
+    private var snsInfoUpdateMethod: Method? = null
+
+    private fun snsInfoUpdateMethod(storage: Any): Method? {
+        snsInfoUpdateMethod?.let { return it }
+        val snsInfoCls = runCatching { SNS_INFO_CLASS.toClass() }.getOrNull() ?: return null
+        val m = storage.javaClass.declaredMethods.firstOrNull { dm ->
+            dm.parameterCount == 2 &&
+                dm.parameterTypes[0] == Long::class.javaPrimitiveType &&
+                snsInfoCls.isAssignableFrom(dm.parameterTypes[1])
+        }?.apply { isAccessible = true } ?: return null
+        snsInfoUpdateMethod = m
+        return m
+    }
+
+    /**
+     * 读取某条朋友圈的 attrBuf，交给 [transform] 修改后写回库。
+     *
+     * 朋友圈正文 / 点赞 / 评论全部在 attrBuf（SnsObject 序列化）里；只改 SnsInfo 对象不落盘，
+     * 必须走 SnsInfoStorage.update(long, SnsInfo)。返回是否成功。
+     */
+    fun rewriteSnsInfoAttrBuf(snsId: Long, transform: (SnsObject) -> Unit): Boolean {
+        return runCatching {
+            val snsInfo = getSnsInfoBySnsId(snsId) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: snsInfo 没找到 snsId=$snsId")
+                return false
+            }
+            val field = attrBufFieldOf(snsInfo) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 字段没找到")
+                return false
+            }
+            val raw = field.get(snsInfo) as? ByteArray ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 为空")
+                return false
+            }
+            // parseFrom 是 protobuf 父类的静态方法，Kotlin 不能通过 SnsObject 子类名调用，只能反射。
+            val obj = runCatching {
+                SnsObject::class.java.getMethod("parseFrom", ByteArray::class.java)
+                    .invoke(null, raw) as? SnsObject
+            }.getOrNull() ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败")
+                return false
+            }
+            transform(obj)
+            field.set(snsInfo, obj.toByteArray())
+
+            val storage = runCatching {
+                val m = methodGetSnsInfoStorage.method
+                m.isAccessible = true
+                m.invoke(null)
+            }.getOrNull() ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: storage 不可用")
+                return false
+            }
+            val update = snsInfoUpdateMethod(storage) ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: update(long, SnsInfo) 没找到")
+                return false
+            }
+            val result = update.invoke(storage, snsId, snsInfo)
+            if (result is Boolean && !result) {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: update 返回 false")
+                return false
+            }
+            WeLogger.i(TAG, "rewriteSnsInfoAttrBuf: snsId=$snsId 已落库")
+            true
+        }.getOrElse {
+            WeLogger.e(TAG, "rewriteSnsInfoAttrBuf failed: ${it.message}", it)
+            false
+        }
     }
 
     fun getContent(snsInfo: Any?): ByteArray? {

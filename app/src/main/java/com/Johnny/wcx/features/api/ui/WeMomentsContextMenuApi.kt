@@ -14,7 +14,9 @@ import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.reflection.ClassLoaders
 import com.Johnny.wcx.utils.reflection.BString
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.math.BigInteger
 
@@ -54,7 +56,31 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         val source: Any? = null
     )
 
-    private val methodOnCreateMenu by dexMethod {
+    /**
+     * 长按菜单的「创建」入口。
+     *
+     * 旧锚点用的是日志串 `onMMCreateContextMenu error` —— 8.0.80 已把它彻底删掉
+     * （string_ids 里都检索不到），dexMethod 又没开 allowFailure，于是整个 API 的
+     * onEnable 抛异常，**所有朋友圈长按菜单项（伪评论/伪点赞…）一项都不出现**。
+     *
+     * 新锚点：create 侧方法保留了 `onCreateContextMenu` 方法名与
+     * `(ContextMenu, View, ContextMenuInfo)` 签名，并且引用
+     * `MicroMsg.TimelineOnCreateContextMenuListener`（主页的 h1 与 Improve 系列
+     * 的 a(...) 都引用这个 TAG 串）。
+     */
+    private val methodOnCreateMenu by dexMethod(allowMultiple = true, allowFailure = true) {
+        matcher {
+            paramCount(3)
+            paramTypes(
+                "android.view.ContextMenu",
+                "android.view.View",
+                "android.view.ContextMenu\$ContextMenuInfo"
+            )
+            usingStrings("MicroMsg.TimelineOnCreateContextMenuListener")
+        }
+    }
+    /** 旧版微信（8.0.79 及更早）的 create 入口锚点，新版命中 0 → 自动跳过。 */
+    private val methodOnCreateMenuLegacy by dexMethod(allowFailure = true) {
         searchPackages("com.tencent.mm.plugin.sns.ui.listener")
         matcher {
             usingStrings("onMMCreateContextMenu error")
@@ -137,9 +163,33 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     }
 
     override fun onEnable() {
-        methodOnCreateMenu.method.hookAfter {
-            handleCreateMenu(this)
+        // 主页信息流 / Improve 信息流各有 create 方法，全部挂上（allowMultiple）。
+        val createMethods = runCatching { methodOnCreateMenu.candidateMethods() }.getOrDefault(emptyList())
+        val allCreateMethods = createMethods.toMutableList()
+        if (createMethods.isEmpty()) {
+            // DexKit 0 命中多半是「启动早期 bridge 未就绪、失败结果被缓存」。
+            // 反射兜底：按 8.0.80 实测的入口类直查（签名 (ContextMenu, View, ContextMenuInfo)）。
+            val fallback = runCatching { findCreateMenuEntriesByReflection() }.getOrDefault(emptyList())
+            if (fallback.isNotEmpty()) {
+                WeLogger.i(TAG, "create 入口 DexKit 未命中，反射兜底命中 ${fallback.size} 个")
+                allCreateMethods += fallback
+            } else {
+                WeLogger.w(TAG, "朋友圈长按菜单创建方法未定位，菜单项不会出现")
+            }
         }
+        if (!methodOnCreateMenuLegacy.isPlaceholder) {
+            runCatching { allCreateMethods += methodOnCreateMenuLegacy.method }
+                .onFailure { WeLogger.w(TAG, "旧版 create 锚点不可用: ${it.message}") }
+        }
+        allCreateMethods.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
+            .forEach { m ->
+                runCatching {
+                    m.hookAfter { handleCreateMenu(this) }
+                }.onFailure {
+                    WeLogger.w(TAG, "hook create menu failed: ${m.declaringClass?.name}#${m.name}", it)
+                }
+            }
+        WeLogger.i(TAG, "朋友圈长按菜单已挂 ${allCreateMethods.size} 个创建入口")
 
         methodOnItemSelected.method.hookAfter {
             handleSelectMenu(this)
@@ -148,6 +198,32 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         hookOptionalImproveSelect(methodImproveOnItemSelectedRegister2, "register2")
         hookOptionalImproveSelect(methodImproveOnItemSelectedRegister3, "register3")
         hookOptionalImproveSelect(methodImproveMultiPhotoOnItemSelected, "multiPhoto")
+    }
+
+    /**
+     * 反射兜底：在已知入口类里按「(ContextMenu, View, ContextMenuInfo) 三参」形状找 create。
+     * 8.0.80 实测（dex 直扫）：com.tencent.mm.plugin.sns.ui.listener.{h1,j0,n,r}，
+     * 以及被 R8 混进 zk4 包的 {g1,k0}。类名漂移时此兜底失效，届时 DexKit 锚点也要重新适配。
+     */
+    private fun findCreateMenuEntriesByReflection(): List<Method> {
+        val classes = listOf(
+            "com.tencent.mm.plugin.sns.ui.listener.h1",
+            "com.tencent.mm.plugin.sns.ui.listener.j0",
+            "com.tencent.mm.plugin.sns.ui.listener.n",
+            "com.tencent.mm.plugin.sns.ui.listener.r",
+            "zk4.g1",
+            "zk4.k0",
+        )
+        return classes.flatMap { name ->
+            runCatching {
+                Class.forName(name, false, ClassLoaders.HOST).declaredMethods.filter { m ->
+                    m.parameterTypes.size == 3 &&
+                        m.parameterTypes[0].name == "android.view.ContextMenu" &&
+                        m.parameterTypes[1].name == "android.view.View" &&
+                        m.parameterTypes[2].name == "android.view.ContextMenu\$ContextMenuInfo"
+                }
+            }.getOrDefault(emptyList())
+        }.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
     }
 
     private fun hookOptionalImproveSelect(target: DexMethodDelegate, label: String) {
@@ -168,7 +244,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         // 原来的写法是「context 为 null 就不判断 shouldShow，照常添加」，结果是：
         // 关闭开关后菜单项照样出现（开关看起来失灵），且点下去也拿不到 snsInfo。
         if (context == null) {
-            if (menuItems.snapshot().isNotEmpty()) {
+            if (menuItems.snapshotFiltered(::aiMenuOwnerAllowed).isNotEmpty()) {
                 WeLogger.d(TAG, "菜单上下文解析失败，跳过注入（listener=${param.thisObject?.javaClass?.name}）")
             }
             return
@@ -190,9 +266,11 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             )
         }
 
-        for (item in menuItems.snapshot()) {
+        for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
             try {
                 if (!item.shouldShow(resolved, item.id)) continue
+                // 幂等：主页与 Improve 两套 create 都挂上了，同一次长按不要重复插入
+                if (runCatching { menu.findItem(item.id) != null }.getOrDefault(false)) continue
                 menu.reflekt()
                     .firstMethod {
                         parameters(Int::class, CharSequence::class, Drawable::class)
@@ -237,7 +315,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     private fun handleSelectMenu(param: XC_MethodHook.MethodHookParam) {
         val menuItem = param.args.getOrNull(0) as? android.view.MenuItem ?: return
         val clickedId = menuItem.itemId
-        if (menuItems.snapshot().none { it.id == clickedId }) return
+        if (menuItems.snapshotFiltered(::aiMenuOwnerAllowed).none { it.id == clickedId }) return
 
         val context = resolveContext(param.thisObject)
         if (context == null) {
@@ -245,7 +323,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             return
         }
 
-        for (item in menuItems.snapshot()) {
+        for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
             try {
                 if (item.id == clickedId) {
                     item.onClick(context)

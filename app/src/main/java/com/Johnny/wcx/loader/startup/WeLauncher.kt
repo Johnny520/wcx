@@ -97,9 +97,16 @@ object WeLauncher {
             }
         }
 
-        runCatching {
-            FeaturesLoader.loadFeatures()
-        }.onFailure { WeLogger.e(TAG, "failed to load hooks", it) }
+        // 功能装载挪出主线程：主线程同步装载全部 Feature 的 hook 注册（LSPosed 桥接的
+        // hookMethod 都是 native 调用），实测冷启动会卡主线程 13s+ 并触发 ANR（watchdog
+        // 三次快照全部停在 BaseFeature.hookBefore→HookBridge.hookMethod）。hook 注册
+        // 本身线程无关，挪到后台后微信主线程立刻继续 Application onCreate，首屏不再被拖住。
+        // 早期必须生效的 hook（Resources.getString 的 Compose 修复）已在上面的主线程分支完成。
+        Thread({
+            runCatching {
+                FeaturesLoader.loadFeatures()
+            }.onFailure { WeLogger.e(TAG, "failed to load hooks", it) }
+        }, "WCX-FeaturesLoader").apply { isDaemon = true }.start()
 
         // Hchat 脚本子系统（可插拔）：独立后台引导，失败不影响 WCX 既有功能。
         // 移除本调用即完全下线脚本子系统。

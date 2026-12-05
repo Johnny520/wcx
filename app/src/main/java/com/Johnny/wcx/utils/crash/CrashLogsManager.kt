@@ -62,13 +62,34 @@ object CrashLogsManager {
         }
     }
 
+    /**
+     * 全部崩溃日志：Java 崩溃（wcx-crash-*.log）+ Native 崩溃（crash_*.log，Rust signal handler 写）。
+     * 之前只认 Java 前缀，Native 那份在「崩溃日志」列表里永远看不到。
+     */
     val allCrashLogs: List<Path>
         get() {
             ensureCrashLogDirExists()
             return crashLogsDir.listDirectoryEntries()
-                .filter { it.name.startsWith(CRASH_LOGS_PREFIX) && it.name.endsWith(CRASH_LOG_SUFFIX) }
+                .filter {
+                    it.name.endsWith(CRASH_LOG_SUFFIX) &&
+                        (it.name.startsWith(CRASH_LOGS_PREFIX) || it.name.startsWith(NATIVE_CRASH_LOGS_PREFIX))
+                }
                 .sortedByDescending { it.getLastModifiedTime() }
         }
+
+
+    /** 仅 Native 崩溃日志（crash_*.log）。 */
+    val allNativeCrashLogs: List<Path>
+        get() {
+            ensureCrashLogDirExists()
+            return crashLogsDir.listDirectoryEntries()
+                .filter { it.name.startsWith(NATIVE_CRASH_LOGS_PREFIX) && it.name.endsWith(CRASH_LOG_SUFFIX) }
+                .sortedByDescending { it.getLastModifiedTime() }
+        }
+
+    /** 只清 Native 崩溃日志（Java 崩溃日志不动）。 */
+    fun deleteAllNativeCrashLogs(): Int =
+        allNativeCrashLogs.count { deleteCrashLog(it) }
 
     fun readCrashLog(logFile: Path): String? {
         return try {
@@ -218,6 +239,9 @@ object CrashLogsManager {
     // Unified with the run-log naming style (logs/wcx-*.log): "wcx-crash-" prefix plus a
     // dash-separated timestamp precise to the millisecond so multiple crashes per second stay unique.
     private const val CRASH_LOGS_PREFIX = "wcx-crash-"
+
+    // Native（Rust crash_handler.rs）写的文件名前缀：crash_YYYYMMDD_HHMMSS.log
+    private const val NATIVE_CRASH_LOGS_PREFIX = "crash_"
     private const val CRASH_LOG_SUFFIX = ".log"
     private const val PENDING_CRASH_FLAG = "pending_crash.flag"
     private const val PENDING_JAVA_CRASH_FLAG = "pending_java_crash.flag"

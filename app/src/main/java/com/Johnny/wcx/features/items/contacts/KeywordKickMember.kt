@@ -90,7 +90,15 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
 
     private var keywordsRaw by WePrefs.prefOption("group_kick_keywords", "")
     private var whitelistGroups by WePrefs.prefOption("group_kick_groups", emptySet<String>())
-    private var recallMessage by WePrefs.prefOption("group_kick_recall", true)
+    /**
+     * 踢人后「本地删除」这条违规消息。
+     *
+     * 注意：这不是撤回。微信的撤回协议只允许撤回**自己**发出的、2 分钟内的消息，
+     * 群主/管理员对他人消息同样没有撤回权限，调用必然失败。
+     * 所以这里做的是删本机 message 表里的这一行——只让这台手机看不到，群里的其他人不受影响。
+     * 键名沿用 group_kick_recall，避免已有配置失效。
+     */
+    private var localDeleteMessage by WePrefs.prefOption("group_kick_recall", true)
     private var notifyOnKick by WePrefs.prefOption("group_kick_notify", true)
     private var skipAdminSender by WePrefs.prefOption("group_kick_skip_admin", true)
     private var rateLimitPerMinute by WePrefs.prefOption("group_kick_rate_limit", 5)
@@ -233,11 +241,17 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
             return
         }
 
-        if (recallMessage && msgSvrId > 0L) {
-            val recalled = runCatching { WeMessageApi.revokeMsgByMsgSvrId(msgSvrId) }
-                .onFailure { WeLogger.e(TAG, "recall failed: msgSvrId=$msgSvrId", it) }
-                .getOrDefault(false)
-            WeLogger.i(TAG, "recall msgSvrId=$msgSvrId result=$recalled")
+        if (localDeleteMessage && msgSvrId > 0L) {
+            // 只删本机库里这一条；微信层面删不掉（没有撤回他人消息的能力）
+            val deleted = runCatching {
+                WeDatabaseApi.delete(
+                    "message",
+                    "msgSvrId = ? AND talker = ?",
+                    arrayOf(msgSvrId.toString(), groupId)
+                )
+            }.onFailure { WeLogger.e(TAG, "local delete failed: msgSvrId=$msgSvrId", it) }
+                .getOrDefault(0)
+            WeLogger.i(TAG, "local delete msgSvrId=$msgSvrId rows=$deleted (仅本机)")
         }
 
         kickGate.withPermit {
@@ -329,7 +343,7 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var keywordsState by remember { mutableStateOf(keywordsRaw) }
-            var recallState by remember { mutableStateOf(recallMessage) }
+            var recallState by remember { mutableStateOf(localDeleteMessage) }
             var notifyState by remember { mutableStateOf(notifyOnKick) }
             var skipAdminState by remember { mutableStateOf(skipAdminSender) }
             var rateState by remember { mutableStateOf(rateLimitPerMinute.toString()) }
@@ -393,8 +407,8 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                         ListItem(
                             modifier = Modifier.clickable { recallState = !recallState },
                             trailingContent = { Switch(checked = recallState, onCheckedChange = null) },
-                            headlineContent = { Text("踢人前撤回该消息") },
-                            supportingContent = { Text("失败不影响踢人（例如消息已过期）") }
+                            headlineContent = { Text("踢人后本地删除这条消息") },
+                            supportingContent = { Text("只影响本机：微信不允许撤回他人消息，这里删除的是本地记录") }
                         )
                         ListItem(
                             modifier = Modifier.clickable { skipAdminState = !skipAdminState },
@@ -421,7 +435,7 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                     Button(onClick = {
                         keywordsRaw = keywordsState
                         whitelistGroups = whitelistState
-                        recallMessage = recallState
+                        localDeleteMessage = recallState
                         skipAdminSender = skipAdminState
                         notifyOnKick = notifyState
                         rateLimitPerMinute = (rateState.toIntOrNull() ?: 5).coerceIn(1, 60)

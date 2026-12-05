@@ -5,7 +5,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,27 +59,38 @@ class RedPacketStatsActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             ModuleTheme {
-                RedPacketStatsScreen()
+                RedPacketStatsScreen(onBack = { finish() })
             }
         }
     }
 }
 
 @Composable
-private fun RedPacketStatsScreen() {
+private fun RedPacketStatsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var refreshKey by remember { mutableIntStateOf(0) }
+    var selectedYear by remember { mutableStateOf<Int?>(null) }
+    var report by remember { mutableStateOf(RedPacketStatsManager.YearReport()) }
     var summary by remember { mutableStateOf(RedPacketStatsManager.Summary()) }
-    var records by remember { mutableStateOf(emptyList<RedPacketRecordEntity>()) }
 
-    // refreshKey 变化时重新加载（挂起函数内部切 IO 线程，主线程仅等待结果）
-    LaunchedEffect(refreshKey) {
+    // refreshKey / 年份变化时重新加载（挂起函数内部切 IO 线程，主线程只等结果）
+    LaunchedEffect(refreshKey, selectedYear) {
+        report = RedPacketStatsManager.loadReport(selectedYear)
         summary = RedPacketStatsManager.loadSummary()
-        records = RedPacketStatsManager.loadRecentRecords()
     }
 
-    MiuixListScaffold(title = "抢红包金额统计", navigationIcon = {}) {
+    MiuixListScaffold(
+        title = "抢红包金额统计",
+        navigationIcon = {
+            Box(
+                modifier = Modifier.size(40.dp).clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "\u2039", fontSize = 30.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    ) {
         item {
             Column(
                 modifier = Modifier
@@ -76,7 +98,15 @@ private fun RedPacketStatsScreen() {
                     .padding(top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SummaryCard(summary)
+                YearFilterRow(
+                    years = report.years,
+                    selectedYear = selectedYear,
+                    onSelect = { selectedYear = it },
+                )
+                SummaryCard(report, summary)
+                if (selectedYear != null && report.months.isNotEmpty()) {
+                    MonthlyCard(report.months)
+                }
                 ActionButtons(
                     onClear = {
                         scope.launch {
@@ -92,7 +122,7 @@ private fun RedPacketStatsScreen() {
                         }
                     },
                 )
-                if (records.isEmpty()) {
+                if (report.records.isEmpty()) {
                     Text(
                         text = "暂无记录",
                         fontSize = 14.sp,
@@ -101,16 +131,59 @@ private fun RedPacketStatsScreen() {
                 }
             }
         }
-        if (records.isNotEmpty()) {
-            items(records.size, key = { records[it].id }) { index ->
-                RecordRow(records[index])
+        if (report.records.isNotEmpty()) {
+            items(report.records.size, key = { report.records[it].id }) { index ->
+                RecordRow(report.records[index])
             }
         }
     }
 }
 
+/** 年份筛选：全部 / 2026 年 / 2025 年 …（与微信账单一样可按年回看）。 */
 @Composable
-private fun SummaryCard(summary: RedPacketStatsManager.Summary) {
+private fun YearFilterRow(
+    years: List<Int>,
+    selectedYear: Int?,
+    onSelect: (Int?) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        YearChip(label = "全部", selected = selectedYear == null) { onSelect(null) }
+        years.forEach { year ->
+            YearChip(label = "$year 年", selected = selectedYear == year) { onSelect(year) }
+        }
+    }
+}
+
+@Composable
+private fun YearChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val background = if (selected) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.secondaryVariant
+    }
+    val foreground = if (selected) Color.White else MiuixTheme.colorScheme.onSecondaryVariant
+    Text(
+        text = label,
+        fontSize = 13.sp,
+        color = foreground,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
+}
+
+@Composable
+private fun SummaryCard(
+    report: RedPacketStatsManager.YearReport,
+    summary: RedPacketStatsManager.Summary,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -118,12 +191,36 @@ private fun SummaryCard(summary: RedPacketStatsManager.Summary) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StatItem("累计总额", formatMoney(summary.totalAmount))
-            StatItem("累计数量", "${summary.totalCount} 笔")
-            StatItem("今日总额", formatMoney(summary.todayAmount))
-            StatItem("今日数量", "${summary.todayCount} 笔")
-            StatItem("本周总额", formatMoney(summary.weekAmount))
-            StatItem("单个平均", formatMoney(summary.avgAmount))
+            StatItem("范围", report.selectedYear?.let { "$it 年" } ?: "全部")
+            StatItem("累计总额", formatMoney(report.totalAmount))
+            StatItem("累计数量", "${report.totalCount} 笔")
+            StatItem("单个平均", formatMoney(report.avgAmount))
+            StatItem("未抢到", "${report.failedCount} 次")
+            // 「全部」视图额外给出今日/本周；选中年份时只看该年
+            if (report.selectedYear == null) {
+                StatItem("今日", "${formatMoney(summary.todayAmount)}（${summary.todayCount} 笔）")
+                StatItem("本周", formatMoney(summary.weekAmount))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyCard(months: List<RedPacketStatsManager.MonthStat>) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(text = "按月", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            months.forEach { month ->
+                StatItem(
+                    "${month.month} 月",
+                    "${formatMoney(month.total)}（${month.count} 笔）",
+                )
+            }
         }
     }
 }

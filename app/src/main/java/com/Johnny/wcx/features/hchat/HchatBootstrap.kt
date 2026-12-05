@@ -11,6 +11,9 @@ import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.Feature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.api.core.WechatApiFeature
+import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
+import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
+import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
@@ -97,7 +100,21 @@ object HchatBootstrap {
                         )
 
                         // 4. 只装脚本最小集：先 onInit（注册设置 provider），再 install。
-                        val features = listOf(WechatApiFeature(), ScriptPluginFeature())
+                        // 群成员变动提醒 = Hchat 的「进退群监控」（上游 groupleave 包完整实现：
+                        // 退群/进群检测 + 用自己账号发文本/卡片/媒体 + 监听群名单 + 延迟 + @群成员）。
+                        // 它自己的开关在设置页里（GroupLeaveMonitorSettings.KEY_ENABLE，默认关），
+                        // 这里只负责把 Feature 装上，不改变默认行为。
+                        // GroupRenameMonitorFeature = 群名称变更监控（同上，默认关）。
+                        val features = listOf(
+                            WechatApiFeature(),
+                            ScriptPluginFeature(),
+                            GroupLeaveMonitorFeature(),
+                            GroupRenameMonitorFeature(),
+                            // 自动抢红包（模板引擎）：设置页即 h/Hchat 的 RedPacketMiuixPage
+                            //（多模板/按群绑定/关键词/避让时段/通知/祝福/自动回复），
+                            // 引擎开关由模板页「自动抢红包」控制（hb_auto_enable，默认关）。
+                            AutoRedPacketFeature(),
+                        )
                         val initialized = ArrayList<Feature>(features.size)
                         for (feature in features) {
                             try {

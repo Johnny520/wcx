@@ -1065,14 +1065,13 @@ object MiuixSettingsPage {
         fun openDetail(page: DetailPage?) {
             detailBackStack.add(SettingsNavKey(page))
         }
-        fun popDetail() {
-            if (detailBackStack.size > 1) detailBackStack.removeLastOrNull()
-        }
         val readmeDialogPlugin = mutableStateOf<ScriptPluginRuntime.ScriptPlugin?>(null)
         val configVersion = mutableStateOf(0)
         val settingsBackHandlers = SettingsBackHandlerRegistry()
         lateinit var page: FrameLayout
         val activityBackHooks = ArrayList<XC_MethodHook.Unhook>()
+        var backCallback: androidx.activity.OnBackPressedCallback? = null
+        var invokedBackCallback: android.window.OnBackInvokedCallback? = null
         var consumingBack = false
         var closed = false
         fun unhookActivityBack() {
@@ -1083,10 +1082,49 @@ object MiuixSettingsPage {
                 }
             }
             activityBackHooks.clear()
+            runCatching {
+                backCallback?.remove()
+            }.onFailure {
+                h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 移除返回回调失败: ${it.message}", it)
+            }
+            backCallback = null
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    invokedBackCallback?.let { cb ->
+                        activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+                    }
+                }
+            }.onFailure {
+                h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 移除手势返回回调失败: ${it.message}", it)
+            }
+            invokedBackCallback = null
+        }
+        /** 收起输入法：浮层里有输入框，键盘弹出后页面被移除会把焦点还给宿主，
+         *  键盘要么留在屏幕上、要么被宿主重新唤起，看起来就是「点返回弹出键盘」。*/
+        fun hideImeNow() {
+            runCatching {
+                val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as? android.view.inputmethod.InputMethodManager
+                val token = activity.window?.decorView?.windowToken
+                if (imm != null && token != null) imm.hideSoftInputFromWindow(token, 0)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    activity.window?.insetsController?.hide(android.view.WindowInsets.Type.ime())
+                }
+            }
         }
         fun closePage() {
             if (closed) return
             closed = true
+            // 先清焦点、收键盘，再拆页面：顺序反了会在移除瞬间把焦点交给宿主输入框，
+            // 系统随即重新唤起输入法。
+            runCatching {
+                page.clearFocus()
+                activity.currentFocus?.clearFocus()
+            }
+            hideImeNow()
+            // 布局变化/输入法关闭动画完成后可能复现，补两次延时收起。
+            activity.window?.decorView?.postDelayed({ hideImeNow() }, 120L)
+            activity.window?.decorView?.postDelayed({ hideImeNow() }, 360L)
             hostTag.close = null
             hostTag.collapseAgent = null
             settingsBackHandlers.clear()
@@ -1097,36 +1135,117 @@ object MiuixSettingsPage {
                 h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 销毁页面 Composition 失败: ${it.message}", it)
             }
             runCatching {
-                if (page.parent === decor) decor.removeView(page)
+                // 不能只判断 page.parent === decor：宿主可能把页面挪到别的容器，
+                // 条件不成立时页面会一直留在屏幕上（表现就是返回没反应、退不出去）。
+                (page.parent as? ViewGroup)?.removeView(page)
             }.onFailure {
                 h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 移除页面失败: ${it.message}", it)
             }
             runCatching { owner.destroy() }.onFailure {
                 h.Hchat.utils.HLog.e("[Hchat:MiuixSettings] 销毁页面 Owner 失败: ${it.message}", it)
             }
+            WeLogger.i(TAG_WCX, "浮层已关闭")
+        }
+        /**
+         * 出栈；栈只剩一层时直接关闭浮层。
+         * 页面内「返回」按钮之前直接调无脑出栈，直接打开详情页（栈=1）时出栈无动作，
+         * 表现就是点了返回什么都不发生。安全语义统一放在这里，避免漏改调用点。
+         */
+        fun popDetail() {
+            if (detailBackStack.size > 1) {
+                // 页面切换前先收键盘：详情页里的输入框仍持有焦点，切页后焦点落回宿主，
+                // 输入法会被重新唤起。
+                hideImeNow()
+                detailBackStack.removeLastOrNull()
+            } else {
+                closePage()
+            }
+        }
+        /**
+         * 页面内「返回」统一入口：优先回上一级详情页；栈只有一层时（showFeature /
+         * Market / Manager 等直接打开的场景）关闭整个浮层。
+         * 页面内按钮之前直接调 popDetail()，栈只有一层时什么都不做——点了没反应、退不出去。
+         */
+        fun backOrClose() {
+            if (detailBackStack.size > 1) popDetail() else closePage()
         }
         fun handleBack() {
             if (consumingBack) return
             consumingBack = true
-            val selected = currentDetail()
+            WeLogger.i(
+                TAG_WCX,
+                "浮层返回事件: stack=" + detailBackStack.size +
+                    " attached=" + runCatching { page.parent != null }.getOrDefault(false)
+            )
             if (settingsBackHandlers.handle()) {
                 // The current nested settings route owns this back event.
-            } else if (selected == null) {
-                closePage()
-            } else {
+            } else if (detailBackStack.size > 1) {
                 popDetail()
+            } else {
+                // 栈只剩一层：包括初始就是详情页的情况（showFeature / showScriptPluginMarket /
+                // Agent / Manager 等入口）。之前这里只判断「栈顶是否为 null」，
+                // 直接打开详情页时栈顶非 null，会走进 popDetail 却什么都不做，
+                // 表现就是点返回和侧滑都退不出去。
+                closePage()
             }
-            page.post { consumingBack = false }
+            // 不依赖 page.post：页面被移除后 post 可能不执行，consumingBack 会卡在 true，
+            // 后续所有返回事件都会被吞掉（表现就是彻底退不出去）。
+            activity.window?.decorView?.postDelayed({ consumingBack = false }, 300L)
         }
         hostTag.close = { closePage() }
         if (floatingAgent) hostTag.collapseAgent = { closePage() }
         fun installActivityBackHooks() {
             if (activityBackHooks.isNotEmpty()) return
+            // 手势返回 / 预测性返回走 OnBackPressedDispatcher，不经过 KeyEvent，必须单独注册
+            runCatching {
+                val componentActivity = activity as? androidx.activity.ComponentActivity
+                if (componentActivity != null) {
+                    val callback = object : androidx.activity.OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() {
+                            val attached = runCatching { page.parent != null }.getOrDefault(false)
+                            if (!attached) {
+                                isEnabled = false
+                                return
+                            }
+                            handleBack()
+                        }
+                    }
+                    componentActivity.onBackPressedDispatcher.addCallback(componentActivity, callback)
+                    backCallback = callback
+                    WeLogger.i(TAG_WCX, "BackPressedCallback registered on ${activity.javaClass.simpleName}")
+                } else {
+                    WeLogger.w(
+                        TAG_WCX,
+                        "activity 不是 ComponentActivity，手势返回无法拦截: ${activity.javaClass.name}"
+                    )
+                }
+            }.onFailure {
+                WeLogger.e(TAG_WCX, "注册返回回调失败", it)
+            }
+            // Android 13+ 预测性返回直接走 OnBackInvokedDispatcher，在某些宿主上不经过
+            // Activity.dispatchKeyEvent / onBackPressed，这里注册最高层兜底，保证手势返回一定被接住。
+            if (Build.VERSION.SDK_INT >= 33) {
+                runCatching {
+                    val cb = android.window.OnBackInvokedCallback {
+                        if (runCatching { page.parent != null }.getOrDefault(false)) handleBack()
+                    }
+                    activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        cb
+                    )
+                    invokedBackCallback = cb
+                    WeLogger.i(TAG_WCX, "OnBackInvokedCallback registered on " + activity.javaClass.simpleName)
+                }.onFailure {
+                    WeLogger.w(TAG_WCX, "注册手势返回回调失败: " + it.message)
+                }
+            }
             val keyHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val event = param.args.firstOrNull { it is KeyEvent } as? KeyEvent ?: return
-                    if (event.keyCode != KeyEvent.KEYCODE_BACK || page.parent == null) return
-                    if (event.action == KeyEvent.ACTION_UP) {
+                    if (event.keyCode != KeyEvent.KEYCODE_BACK) return
+                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
+                    // 按下即处理：部分宿主会把 ACTION_UP 提前消费，等 UP 会表现为「按返回没反应」。
+                    if (event.action == KeyEvent.ACTION_DOWN) {
                         handleBack()
                     }
                     param.result = true
@@ -1134,12 +1253,19 @@ object MiuixSettingsPage {
             }
             val pressedHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (page.parent == null) return
+                    if (!runCatching { page.parent != null }.getOrDefault(false)) return
                     handleBack()
                     param.result = null
                 }
             }
-            listOf(Activity::class.java, activity.javaClass).forEach { clazz ->
+            // 沿父类链 hook：微信的 MMFragmentActivity 等中间基类可能覆写了 dispatchKeyEvent，
+            // 只 hook Activity 与最末子类会漏掉覆写点。
+            generateSequence<Class<*>>(activity.javaClass) { it.superclass }
+                .takeWhile { it != null && it != Any::class.java }
+                .take(8)
+                .toList()
+                .distinct()
+                .forEach { clazz ->
                 try {
                     activityBackHooks.addAll(XposedBridge.hookAllMethods(clazz, "dispatchKeyEvent", keyHook))
                 } catch (_: Throwable) {
@@ -1157,6 +1283,7 @@ object MiuixSettingsPage {
                 } catch (_: Throwable) {
                 }
             }
+            WeLogger.i(TAG_WCX, "返回键 Hook 已安装 " + activityBackHooks.size + " 个")
         }
         page = object : FrameLayout(activity) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1171,6 +1298,17 @@ object MiuixSettingsPage {
         }.apply {
             tag = PAGE_TAG
             setTag(R.id.hchat_settings_page_host, hostTag)
+            // 有别的 Activity（统计页、相册、系统弹窗等）盖上来时，本 Activity 会失去窗口焦点；
+            // 此时必须先摘掉返回钩子，否则系统返回事件会被本页吃掉——
+            // 表现就是「在统计页第一次侧滑没反应，第二次才退，而且是浮层退了一层」。
+            viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+                if (closed) return@addOnWindowFocusChangeListener
+                if (hasFocus) {
+                    installActivityBackHooks()
+                } else {
+                    unhookActivityBack()
+                }
+            }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) = Unit
                 override fun onViewDetachedFromWindow(view: View) {
@@ -1254,7 +1392,7 @@ object MiuixSettingsPage {
                                 SettingsSearchPage(
                                     context = activity,
                                     providers = UIRegistry.get().getAllProviders(),
-                                    onBack = { popDetail() },
+                                    onBack = { backOrClose() },
                                     onOpenProvider = { provider, group ->
                                         openDetail(DetailPage.Feature(
                                             provider = provider,
@@ -1268,7 +1406,7 @@ object MiuixSettingsPage {
                                 FeatureGroupSettingsPage(
                                     group = targetPage.group,
                                     listState = featureGroupListStates.getOrPut(targetPage.group) { LazyListState() },
-                                    onBack = { popDetail() },
+                                    onBack = { backOrClose() },
                                     onOpenProvider = {
                                         openDetail(DetailPage.Feature(it, targetPage.group))
                                     }
@@ -1277,9 +1415,7 @@ object MiuixSettingsPage {
                                 FeatureSettingsPage(
                                     context = activity,
                                     provider = targetPage.provider,
-                                    onBack = {
-                                        popDetail()
-                                    },
+                                    onBack = { backOrClose() },
                                     onOpenScriptPluginMarket = {
                                         openDetail(DetailPage.ScriptPluginMarket(targetPage))
                                     },
@@ -1290,12 +1426,12 @@ object MiuixSettingsPage {
                             } else if (targetPage is DetailPage.ScriptPluginMarket) {
                                 PluginMarketUi.ScriptPluginMarketPage(
                                     context = activity,
-                                    onBack = { popDetail() }
+                                    onBack = { backOrClose() }
                                 )
                             } else if (targetPage is DetailPage.ScriptPluginManager) {
                                 ScriptPluginSettingsMiuixContent.ScriptPluginManagerPage(
                                     context = activity,
-                                    onBack = { popDetail() }
+                                    onBack = { backOrClose() }
                                 )
                             }
                             }

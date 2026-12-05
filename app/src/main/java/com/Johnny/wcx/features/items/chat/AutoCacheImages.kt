@@ -24,6 +24,7 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.NetUtils
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ object AutoCacheImages : ClickableFeature(), WeDatabaseListenerApi.IInsertListen
     private var useWhitelist by WePrefs.prefOption("autocache_images_use_whitelist", false)
     private var whitelist by WePrefs.prefOption("autocache_images_whitelist", emptySet())
     private var blacklist by WePrefs.prefOption("autocache_images_blacklist", emptySet())
+    private var wifiOnly by WePrefs.prefOption("autocache_wifi_only", false)
 
     /** 正在缓存中的 msgSvrId，避免同一张图被重复触发下载。 */
     private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
@@ -82,6 +84,8 @@ object AutoCacheImages : ClickableFeature(), WeDatabaseListenerApi.IInsertListen
         if (values.getAsInteger("isSend") == 1) return
 
         val talker = values.getAsString("talker") ?: return
+
+        if (wifiOnly && !NetUtils.isWifi()) return
 
         if (useWhitelist) {
             if (talker !in whitelist) return
@@ -125,11 +129,17 @@ object AutoCacheImages : ClickableFeature(), WeDatabaseListenerApi.IInsertListen
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var useWhitelistState by remember { mutableStateOf(useWhitelist) }
+            var wifiOnlyState by remember { mutableStateOf(wifiOnly) }
 
             AlertDialogContent(
                 title = { Text("自动缓存图片") },
                 text = {
                     DefaultColumn {
+                        ListItem(
+                            modifier = Modifier.clickable { wifiOnlyState = !wifiOnlyState },
+                            trailingContent = { Switch(checked = wifiOnlyState, onCheckedChange = null) },
+                            headlineContent = { Text("仅在 WiFi 下缓存") },
+                        )
                         ListItem(
                             modifier = Modifier.clickable { useWhitelistState = !useWhitelistState },
                             trailingContent = { Switch(checked = useWhitelistState, onCheckedChange = null) },
@@ -166,6 +176,7 @@ object AutoCacheImages : ClickableFeature(), WeDatabaseListenerApi.IInsertListen
                 confirmButton = {
                     Button(onClick = {
                         useWhitelist = useWhitelistState
+                        wifiOnly = wifiOnlyState
                         onDismiss()
                     }) { Text("确定") }
                 },

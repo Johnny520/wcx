@@ -40,6 +40,8 @@ import android.widget.Toast
 import android.widget.VideoView
 import h.Hchat.BuildConfig
 import com.Johnny.wcx.R
+import com.Johnny.wcx.activity.RedPacketStatsActivity
+import com.Johnny.wcx.features.items.payment.stats.RedPacketStatsManager
 import h.Hchat.crash.CrashReportRuntime
 import h.Hchat.crash.CrashReportSettings
 import h.Hchat.crash.CrashReportSettingsProvider
@@ -7466,15 +7468,36 @@ internal fun BottomBarButton(text: String, modifier: Modifier, filled: Boolean, 
 
 @Composable
 internal fun StatsCard(sp: SharedPreferences) {
-    SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "红包记录")
-    SettingsCard {
-        InfoRow("已抢红包", "${sp.getInt(RedPacketSettings.KEY_STATS_COUNT, 0)} 个")
-        InsetDivider()
-        InfoRow("累计金额", String.format("%.2f 元", sp.getInt(RedPacketSettings.KEY_STATS_AMOUNT, 0) / 100.0))
-        InsetDivider()
-        InfoRow("今日抢到", "${sp.getInt(RedPacketSettings.KEY_STATS_TODAY, 0)} 个")
-        InsetDivider()
-        InfoRow("失败次数", "${sp.getInt(RedPacketSettings.KEY_STATS_FAILED, 0)} 次")
+    val context = LocalContext.current
+    var summary by remember { mutableStateOf<RedPacketStatsManager.Summary?>(null) }
+    LaunchedEffect(Unit) {
+        summary = runCatching { RedPacketStatsManager.loadSummary() }.getOrNull()
+    }
+    val s = summary
+    SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "领取统计")
+    SettingsCard(
+        modifier = Modifier.clickable {
+            runCatching {
+                context.startActivity(
+                    Intent(context, RedPacketStatsActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    ) {
+        if (s == null) {
+            InfoRow("统计", "加载中…")
+        } else {
+            InfoRow("今日", String.format("%.2f 元（%d 笔）", s.todayAmount, s.todayCount))
+            InsetDivider()
+            InfoRow("本周", String.format("%.2f 元", s.weekAmount))
+            InsetDivider()
+            InfoRow("累计", String.format("%.2f 元（%d 笔）", s.totalAmount, s.totalCount))
+            InsetDivider()
+            InfoRow("未抢到", "${s.failedTotal} 次")
+            InsetDivider()
+            InfoRow("明细", "点击查看全部记录 ›")
+        }
     }
 }
 
@@ -7876,6 +7899,18 @@ internal fun InsetDivider(start: Dp = 16.dp) {
     )
 }
 
+/** 分节分隔线：贯穿内容区的一条细线，把不同的设置分组明显分开。 */
+@Composable
+internal fun SectionRule() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 18.dp)
+            .height(Dp.Hairline)
+            .background(MiuixTheme.colorScheme.dividerLine)
+    )
+}
+
 internal class EmbeddedComposeOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner,
     NavigationEventDispatcherOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -8083,7 +8118,9 @@ internal data class RedPacketTemplateEditorRequest(
 internal data class RedPacketBindingEditorRequest(
     val index: Int,
     val binding: RedPacketRuleBinding,
-    val canDelete: Boolean
+    val canDelete: Boolean,
+    /** 多选批量添加时携带整批聊天；保存时把启用状态/模板统一应用到整批。单条编辑为空。 */
+    val batch: List<RedPacketRuleBinding> = emptyList()
 )
 
 internal data class TransferTemplateEditorRequest(

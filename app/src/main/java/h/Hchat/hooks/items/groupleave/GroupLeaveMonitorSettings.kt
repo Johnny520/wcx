@@ -81,12 +81,12 @@ object GroupLeaveMonitorSettings {
     const val DEFAULT_BOTH_ORDER = BOTH_TEXT_FIRST
     const val DEFAULT_MEDIA_ORDER = MEDIA_NONE
     const val DEFAULT_MEDIA_SEQUENCE = "image,voice,emoji,video,file,favorite"
-    const val DEFAULT_JOIN_TEXT = "[AtWx=%userWxid%]\n欢迎进群\n时间：%time%\n群昵称：%groupName%\n进群者微信昵称：%userName%\n进群者群内昵称：%groupNickname%\n进群者ID：%userWxid%"
-    const val DEFAULT_LEFT_TEXT = "退群通知：\n时间：%time%\n群昵称：%groupName%\n退群者微信昵称：%userName%\n退群者群内昵称：%groupNickname%\n退群者ID：%userWxid%"
-    const val DEFAULT_JOIN_CARD_TITLE = "欢迎：%userName%"
-    const val DEFAULT_JOIN_CARD_DESC = "ID：%userWxid%\n名片：%groupNickname%\n时间：%time%"
-    const val DEFAULT_LEFT_CARD_TITLE = "离群：%userName%"
-    const val DEFAULT_LEFT_CARD_DESC = "ID：%userWxid%\n名片：%groupNickname%\n时间：%time%"
+    const val DEFAULT_JOIN_TEXT = "%userName% 进群"
+    const val DEFAULT_LEFT_TEXT = "%userName% 退群"
+    const val DEFAULT_JOIN_CARD_TITLE = "%userName% 进群"
+    const val DEFAULT_JOIN_CARD_DESC = "ID：%userWxid%"
+    const val DEFAULT_LEFT_CARD_TITLE = "%userName% 退群"
+    const val DEFAULT_LEFT_CARD_DESC = "ID：%userWxid%"
     const val DEFAULT_PROMPT_DELAY_MS = 0
     const val DEFAULT_MEDIA_DELAY_MS = 100
 

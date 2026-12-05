@@ -57,14 +57,16 @@ object WePacketDispatcher : ApiFeature(), IResolveDex {
         wrapper.reflekt().setField("a", parsed)
         parsed
     }.onFailure {
-        WeLogger.w(TAG, "apply parsed pb failed: ${it.javaClass.simpleName} ${it.message}")
+        // 每个 cgi 都可能失败一次（同类 pb 类没有对应 parseFrom），W 级会把日志刷满 —— 降为 D。
+        WeLogger.d(TAG, "apply parsed pb failed: ${it.javaClass.simpleName} ${it.message}")
     }.getOrNull()
 
     private fun warnNotSerializable(uri: String?, cgiId: Int, className: String) {
         if (warnedNotSerializable.size > 64) warnedNotSerializable.clear()
         val key = "$cgiId|$uri|$className"
         if (warnedNotSerializable.add(key)) {
-            WeLogger.w(TAG, "request not serializable, tamper skipped: $key")
+            // 非文本 body（byte[]/Integer 等）本来就不走 JSON 篡改，跳过是正常路径；每次启动会命中十来条，降为 D。
+            WeLogger.d(TAG, "request not serializable, tamper skipped: $key")
         }
     }
 

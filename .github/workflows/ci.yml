@@ -34,8 +34,9 @@ permissions:
 
 jobs:
   build:
-    # 卡死保护：Hchat 整树后构建正常 30-45 分钟，超过 90 分钟视为异常直接失败
-    timeout-minutes: 90
+    # 卡死保护：Hchat 整树后构建正常 30-45 分钟；R8 偶发跑到 85+ 分钟，
+    # 上限放到 150 分钟，避免正常长尾构建被误判取消。
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' || 
@@ -245,6 +246,38 @@ jobs:
         with:
           name: wcx-mapping
           path: dist/mapping/*.txt
+
+  publish-dev:
+    needs: build
+    runs-on: ubuntu-latest
+    # dev 分支构建成功后自动把 4 个 APK 更新到 dev-test Release，
+    # 不再需要本地下载/上传搬运
+    if: ${{ success() && github.ref == 'refs/heads/dev' }}
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: wcx-apk
+          path: apks
+
+      - name: Update dev-test release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: dev-test
+          name: DEV 测试包（dev 分支自动构建）
+          body: |
+            对应 dev commit `${{ github.sha }}`（构建完成后自动发布）
+
+            ### 📦 下载
+            - 下方 Assets 中下载对应架构的 APK
+            - standard/legacy × arm64-v8a/armeabi-v7a
+          files: apks/*.apk
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   release:
     needs: build

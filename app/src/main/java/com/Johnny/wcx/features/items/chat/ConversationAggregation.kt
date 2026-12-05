@@ -379,6 +379,10 @@ object ConversationAggregation : ClickableFeature(),
                 null
             }
         }
+        // 归拢文件夹行的头像：把文件夹 id 重定向成「最近活跃成员」的 wxId 交给微信加载。
+        // 头像 hook 在「自定义好友头像」没开时也不会被装，所以这里主动 ensure 一次。
+        CustomLocalFriendAvatars.ensureAvatarHooks()
+        CustomLocalFriendAvatars.setFolderAvatarSupport(true, ::isFolderId)
 
         // Restore the materialized folder rows when re-enabled at runtime (DB already up), since
         // onDisable released them. On cold startup the DB isn't ready yet and this is a no-op —
@@ -393,6 +397,7 @@ object ConversationAggregation : ClickableFeature(),
         WeStartActivityApi.removeListener(this)
         WeDatabaseApi.removeDatabaseSwitchListener(::onDatabaseSwitched)
         CustomLocalFriendAvatars.fallbackUsernameProvider = null
+        CustomLocalFriendAvatars.setFolderAvatarSupport(false)
         stopRefreshThread()
 
         // Release every folder back to the homepage — unmap members and delete all wekit_folder_*
@@ -1350,8 +1355,6 @@ object ConversationAggregation : ClickableFeature(),
                 }
                 if (v is ViewGroup) for (i in 0 until v.childCount) queue.addLast(v.getChildAt(i))
             }
-            diagFile("ConversationList dispatchDraw hooked")
-            WeLogger.i(TAG, "ConversationList dispatchDraw hooked")
         }.onFailure {
             diagFile("ConversationList dispatchDraw FAILED: $it")
             WeLogger.w(TAG, "ConversationList dispatchDraw hook fail", it)
@@ -1596,7 +1599,7 @@ object ConversationAggregation : ClickableFeature(),
                     // 标题：非摘要、含文字（排除未读数角标等纯数字/时间控件）、字号最大的 TextView
                     if (!isAggSummary(t) && t.any { it.isLetter() } && (titleTv == null || v.textSize > titleTv.textSize)) {
                         titleTv = v
-                        WeLogger.i(TAG, "titleTv candidate: class=${v.javaClass.simpleName} textSize=${v.textSize} text=${t.take(20)}")
+                        WeLogger.d(TAG, "titleTv candidate: class=${v.javaClass.simpleName} textSize=${v.textSize} text=${t.take(20)}")
                     }
                     // 归拢摘要标记命中即识别（摘要控件不限于 NoMeasuredTextView）
                     if (isAggSummary(t) && summaryTv == null) {
@@ -1719,7 +1722,7 @@ object ConversationAggregation : ClickableFeature(),
                 for (i in 0 until v.childCount) queue.addLast(v.getChildAt(i))
             }
         }
-        if (hit > 0) WeLogger.i(TAG, "tint[$tag] done tv=$tvCount hit=$hit")
+        if (hit > 0) WeLogger.d(TAG, "tint[$tag] done tv=$tvCount hit=$hit")
     }
 
     private fun hookSqliteExec() {
@@ -1753,20 +1756,42 @@ object ConversationAggregation : ClickableFeature(),
     /** Global fallback: tint injected mention/chat-count text wherever a TextView renders it. */
     private fun hookTextViewSetText() {
         if (methodTextViewSetText.isPlaceholder) return
-        methodTextViewSetText.hookBefore {
-            val a = args ?: return@hookBefore
-            val text = a.getOrNull(0) as? CharSequence ?: return@hookBefore
-            val s0 = text.toString()
-            if (folderTitleNames().contains(s0)) {
-                if (folderTitleEnabled) {
-                a[0] = android.text.SpannableString(s0).apply { setSpan(android.text.style.ForegroundColorSpan(MENTION_TITLE_BLUE), 0, s0.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        // 8.0.80 的候选里会混进接口声明的抽象方法（实测首个候选是 al1.h.setText(CharSequence)）。
+        // XposedBridge.hookMethod 对抽象方法直接抛 IllegalArgumentException，异常冒到
+        // BaseFeature.enable() 会导致 unhookAll()，把「对话归拢」剩下几十个 hook 一起摘掉，
+        // 表现就是自检「Hook 未安装」+ 盒子空列表。这里逐个候选自筛后再挂，失败只跳过。
+        var hookedCount = 0
+        methodTextViewSetText.candidateMethods().forEach { m ->
+            if (java.lang.reflect.Modifier.isAbstract(m.modifiers) ||
+                java.lang.reflect.Modifier.isNative(m.modifiers) ||
+                m.declaringClass.isInterface
+            ) return@forEach
+            runCatching {
+                m.hookBeforeDirectly {
+                    val a = args ?: return@hookBeforeDirectly
+                    val text = a.getOrNull(0) as? CharSequence ?: return@hookBeforeDirectly
+                    val s0 = text.toString()
+                    if (folderTitleNames().contains(s0)) {
+                        if (folderTitleEnabled) {
+                            a[0] = android.text.SpannableString(s0).apply {
+                                setSpan(
+                                    android.text.style.ForegroundColorSpan(MENTION_TITLE_BLUE),
+                                    0, s0.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                                )
+                            }
+                        }
+                        return@hookBeforeDirectly
+                    }
+                    val tinted = tintMention(s0, (thisObject as? View)?.context)
+                    if (tinted != null) a[0] = tinted
                 }
-                return@hookBefore
+                hookedCount++
+            }.onFailure {
+                WeLogger.w(TAG, "hook setText 候选失败 ${m.declaringClass.name}: ${it.message}")
             }
-            val tinted = tintMention(s0, (thisObject as? View)?.context)
-            if (tinted != null) {
-                a[0] = tinted
-            }
+        }
+        if (hookedCount == 0) {
+            WeLogger.w(TAG, "setText 候选全部不可 hook，仅依赖 TextView.setText 兜底")
         }
 
         // 兜底：hook 基类 TextView.setText，覆盖不 override 的 TextView 子类
@@ -1789,7 +1814,7 @@ object ConversationAggregation : ClickableFeature(),
         if (methodConversationStorageUpdateUnreadByTalker.isPlaceholder) return
         methodConversationStorageUpdateUnreadByTalker.hookBefore {
             val username = args.firstOrNull() as? String ?: return@hookBefore
-            WeLogger.i(TAG, "updateUnreadByTalker: $username folder=${isFolderId(username)}")
+            WeLogger.d(TAG, "updateUnreadByTalker: $username folder=${isFolderId(username)}")
             diagFile("updateUnreadByTalker: $username folder=${isFolderId(username)}")
             if (isFolderId(username)) result = true
         }

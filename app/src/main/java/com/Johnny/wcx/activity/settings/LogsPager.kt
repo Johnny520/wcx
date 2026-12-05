@@ -114,7 +114,7 @@ import androidx.compose.animation.core.tween as animTween
 private const val LOGS_TAG = "SettingsActivity"
 
 /** Which log kind a page is showing. */
-private enum class LogKind { RUN, CRASH }
+private enum class LogKind { RUN, CRASH, NATIVE_CRASH }
 
 // ---------------------------------------------------------------------------
 //  Parsed models
@@ -279,7 +279,11 @@ private fun saveLogFile(context: Context, file: Path) {
 // Bottom padding so scrollable content clears the floating bar (mirrors SettingsActivity's inset).
 private val LOGS_BOTTOM_INSET = 88.dp
 
-private val LOG_TABS = listOf("运行日志" to LogKind.RUN, "崩溃日志" to LogKind.CRASH)
+private val LOG_TABS = listOf(
+    "运行日志" to LogKind.RUN,
+    "崩溃日志" to LogKind.CRASH,
+    "Native崩溃" to LogKind.NATIVE_CRASH,
+)
 
 // ---------------------------------------------------------------------------
 //  Page 2 — Logs
@@ -378,6 +382,8 @@ fun LogsPager() {
                                                     LogKind.RUN -> WeLogger.clearRunLogs()
 
                                                     LogKind.CRASH -> CrashLogsManager.deleteAllCrashLogs()
+
+                                                    LogKind.NATIVE_CRASH -> CrashLogsManager.deleteAllNativeCrashLogs()
                                                 }
                                             }
                                             refreshKey++
@@ -463,6 +469,7 @@ private fun LogTabContent(
             when (kind) {
                 LogKind.RUN -> WeLogger.allLogFiles
                 LogKind.CRASH -> CrashLogsManager.allCrashLogs
+                LogKind.NATIVE_CRASH -> CrashLogsManager.allNativeCrashLogs
             }
         }
         files = result
@@ -486,10 +493,12 @@ private fun LogTabContent(
             }
             return@LaunchedEffect
         }
-        val text = withContext(Dispatchers.IO) { readLog(selectedFile) }
+        val text = withContext(Dispatchers.IO) { readLog(selectedFile, kind) }
         when (kind) {
             LogKind.RUN -> runEntries = withContext(Dispatchers.Default) { parseRunLog(text) }
             LogKind.CRASH -> crashSections = withContext(Dispatchers.Default) { parseCrashLog(text) }
+            // Native 报告同样是 ==== 围栏分段，直接复用同一解析器
+            LogKind.NATIVE_CRASH -> crashSections = withContext(Dispatchers.Default) { parseCrashLog(text) }
         }
         loading = false
         onRefreshingChange(false)
@@ -531,7 +540,15 @@ private fun LogTabContent(
             if (files.isEmpty()) {
                 // Only announce "no logs" once listing has finished, so it doesn't flash under the spinner.
                 if (listed) {
-                    item(key = "empty-files") { LogsEmpty(if (kind == LogKind.RUN) "暂无运行日志" else "暂无崩溃日志") }
+item(key = "empty-files") {
+                        LogsEmpty(
+                            when (kind) {
+                                LogKind.RUN -> "暂无运行日志"
+                                LogKind.NATIVE_CRASH -> "暂无 Native 崩溃日志"
+                                else -> "暂无崩溃日志"
+                            }
+                        )
+                    }
                 }
             } else when (kind) {
                 LogKind.RUN -> {
@@ -568,7 +585,7 @@ private fun LogTabContent(
                     items(runEntries.size, key = { "run-$it" }) { i -> RunLogCard(runEntries[i]) }
                 }
 
-                LogKind.CRASH -> {
+                LogKind.CRASH, LogKind.NATIVE_CRASH -> {
                     if (crashSections.isEmpty() && !loading) {
                         item(key = "empty-crash") { LogsEmpty("此日志文件为空") }
                     }
@@ -745,8 +762,22 @@ private fun LogLevelSheet(
 }
 
 /** Reads the full log file (modern devices handle multi-MB logs fine). */
-private fun readLog(file: Path): String =
-    runCatching { file.readText() }.getOrElse { "读取日志失败: ${it.message}" }
+/** 崩溃日志预览上限：native 报告可达几百 KB，全量读 + 整段渲染会把列表卡死；完整内容仍可通过分享/保存导出。 */
+private const val CRASH_LOG_PREVIEW_CHARS = 30_000
+
+/** 单张崩溃卡片的正文预览上限，超出折叠、可手动展开。 */
+private const val CRASH_SECTION_PREVIEW_CHARS = 6_000
+
+private fun readLog(file: Path, kind: LogKind): String =
+    runCatching {
+        val text = file.readText()
+        if (kind != LogKind.RUN && text.length > CRASH_LOG_PREVIEW_CHARS) {
+            text.take(CRASH_LOG_PREVIEW_CHARS) +
+                "\n\n……（日志过长，已截断显示；用顶部的分享/保存可导出完整内容）"
+        } else {
+            text
+        }
+    }.getOrElse { "读取日志失败: ${it.message}" }
 // ---------------------------------------------------------------------------
 //  File selector + cards + empty state
 // ---------------------------------------------------------------------------
@@ -876,6 +907,14 @@ private fun RunLogCard(entry: RunLogEntry) {
 
 @Composable
 private fun CrashSectionCard(section: CrashSection) {
+    // 长正文（native 的 Memory Map 段有上万行）整段渲染会卡列表：默认折叠，点一下展开
+    var expanded by remember(section) { mutableStateOf(false) }
+    val truncated = section.body.length > CRASH_SECTION_PREVIEW_CHARS
+    val shownBody = if (truncated && !expanded) {
+        section.body.take(CRASH_SECTION_PREVIEW_CHARS)
+    } else {
+        section.body
+    }
     SoftCard(
         contentPadding = 0,
         modifier = Modifier.fillMaxWidth(),
@@ -892,10 +931,22 @@ private fun CrashSectionCard(section: CrashSection) {
             }
             SelectionContainer {
                 Text(
-                    text = section.body,
+                    text = shownBody,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+            if (truncated) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (expanded) "收起" else "展开完整内容（共 ${section.body.length} 字符）",
+                    fontSize = 12.sp,
+                    color = WxPalette.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }

@@ -48,7 +48,8 @@ object ExportChatHistory : ClickableFeature() {
     private enum class ExportFormat(val displayName: String, val ext: String) {
         TXT("纯文本 (.txt)", "txt"),
         CSV("表格 (.csv)", "csv"),
-        JSON("JSON (.json)", "json")
+        JSON("JSON (.json)", "json"),
+        HTML("网页 (.html)", "html")
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -126,6 +127,7 @@ object ExportChatHistory : ClickableFeature() {
                         ExportFormat.TXT -> exportAsText(writer, wxIds)
                         ExportFormat.CSV -> exportAsCsv(writer, wxIds)
                         ExportFormat.JSON -> exportAsJson(writer, wxIds)
+                        ExportFormat.HTML -> exportAsHtml(writer, wxIds)
                     }
                 }
 
@@ -188,9 +190,77 @@ object ExportChatHistory : ClickableFeature() {
         }
     }
 
+    private fun exportAsHtml(writer: FileWriter, wxIds: Set<String>) {
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        writer.write(
+            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                "<title>聊天记录</title><style>" +
+                "body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#f2f2f7;margin:0;padding:16px;color:#222}" +
+                ".conv{margin-bottom:32px}h2{font-size:16px;color:#333;border-bottom:1px solid #ddd;padding-bottom:8px}" +
+                ".wxid{font-weight:normal;font-size:12px;color:#999}.row{display:flex;flex-direction:column;margin:8px 0}" +
+                ".row.self{align-items:flex-end}.row.other{align-items:flex-start}" +
+                ".meta{font-size:11px;color:#999;margin:0 4px 2px}" +
+                ".bubble{max-width:72%;padding:8px 12px;border-radius:10px;background:#fff;font-size:14px;line-height:1.5;word-break:break-word}" +
+                ".row.self .bubble{background:#95ec69}" +
+                "</style></head><body>"
+        )
+
+        wxIds.forEach { wxId ->
+            val displayName = getDisplayName(wxId)
+            writer.write(
+                "<section class=\"conv\"><h2>" + escapeHtml(displayName) +
+                    " <span class=\"wxid\">" + escapeHtml(wxId) + "</span></h2>"
+            )
+
+            var pageIndex = 1
+            var hasMore = true
+
+            while (hasMore) {
+                val messages = WeDatabaseApi.getMessages(wxId, pageIndex, 100)
+                if (messages.isEmpty()) {
+                    hasMore = false
+                    break
+                }
+
+                messages.reversed().forEach { msg ->
+                    val time = dateFormat.format(Date(msg.createTime))
+                    val self = msg.isSend == 1
+                    val typeName = msg.type?.displayName ?: "未知"
+                    val content = if (msg.type?.isText == true) {
+                        msg.content
+                    } else {
+                        "[$typeName] " + msg.content.take(200)
+                    }
+                    val sender = if (self) "我" else displayName
+                    writer.write(
+                        "<div class=\"row " + (if (self) "self" else "other") + "\">" +
+                            "<div class=\"meta\">" + escapeHtml("$time · $sender") + "</div>" +
+                            "<div class=\"bubble\">" + escapeHtml(content) + "</div></div>"
+                    )
+                }
+
+                pageIndex++
+                if (messages.size < 100) hasMore = false
+            }
+
+            writer.write("</section>")
+        }
+
+        writer.write("</body></html>")
+    }
+
+    private fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("\n", "<br>")
+
     private fun exportAsCsv(writer: FileWriter, wxIds: Set<String>) {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
 
+        writer.write("\uFEFF")
         writer.write("对话ID,对话名称,消息ID,发送时间,发送方,消息类型,内容")
         writer.write("\n")
 
