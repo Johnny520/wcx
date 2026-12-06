@@ -43,6 +43,7 @@ object FeaturesLoader {
         if (allBrokenItems.isNotEmpty())
             handleBrokenItems(allBrokenItems)
 
+        val startedFeatures = mutableListOf<BaseFeature>()
         val elapsed = measureTime {
             allFeatures.forEach { feature ->
                 val isBroken = feature is IResolveDex && allBrokenItems.contains(feature)
@@ -64,10 +65,26 @@ object FeaturesLoader {
                 // 在 startup() 里抛异常，排在它后面的功能（含各类 API 服务）就全都不会启动，
                 // 表现成「开关是开的但功能没反应」。
                 runCatching { feature.startup() }
+                    .onSuccess { startedFeatures += feature }
                     .onFailure { WeLogger.e(TAG, "startup failed for ${feature.displayName}", it) }
             }
         }
         WeLogger.i(TAG, "enabling all hook items took $elapsed")
+
+        // 装载完成 → 回主线程，让「对已存在的宿主 UI 补挂」的功能补一次（见 ILateAttach）。
+        // v349 把装载挪到后台线程后，冷启动时聊天页等界面可能先于 hook 建好，
+        // 悬浮输入框 / 悬浮标题栏这类样式型功能会错过创建时机（表现为默认样式，
+        // 杀掉微信重开或等下一次布局 / onResume 才恢复）。
+        if (TargetProcesses.isInMain) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                startedFeatures.forEach { feature ->
+                    if (feature is ILateAttach) {
+                        runCatching { feature.onLoaderReady() }
+                            .onFailure { WeLogger.e(TAG, "onLoaderReady failed for ${feature.displayName}", it) }
+                    }
+                }
+            }
+        }
 
         if (TargetProcesses.isInMain && Preferences.showStartupToast) {
             showToast("WCX 加载成功!")

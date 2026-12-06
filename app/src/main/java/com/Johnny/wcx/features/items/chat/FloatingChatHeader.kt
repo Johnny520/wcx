@@ -57,6 +57,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
+import com.Johnny.wcx.features.core.ILateAttach
 
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
@@ -73,6 +74,7 @@ import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.findViewsWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.android.getTopMostActivity
 import com.Johnny.wcx.utils.android.isDarkMode
 import com.Johnny.wcx.utils.reflection.int
 import java.lang.reflect.Field
@@ -85,7 +87,7 @@ import kotlin.math.roundToInt
     categories = ["聊天"],
     description = "将聊天界面顶部标题栏及标题下方挂件改为悬浮卡片形式, 带有圆角、阴影和侧边距\n"
 )
-object FloatingChatHeader : ClickableFeature(), IResolveDex {
+object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
 
     private const val TAG = "FloatingChatHeader"
 
@@ -788,6 +790,38 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex {
             ensureTipsGroupAttachListener(group)
         } ?: WeLogger.w(TAG, "ChatTipsBarGroup constructor hook target not found")
 
+    }
+
+    /**
+     * 装载完成后的补挂（见 [ILateAttach]）：v349 起装载在后台线程进行，冷启动时
+     * 聊天页布局可能先于 hook 建好，构造 / attach 两条路径都错过，悬浮标题栏要等
+     * 下一次 onLayout 才恢复。这里对当前已存在的 ChattingUILayout 直接走一遍
+     * track + reconcile，不用等用户操作。
+     */
+    override fun onLoaderReady() {
+        if (!isActive) return
+        runCatching {
+            val activity = getTopMostActivity() ?: return@runCatching
+            // 只在聊天页做遍历：首页等其他页面的视图树不扫（避免无谓的主线程开销）。
+            if (!activity.javaClass.name.contains("Chatting")) return@runCatching
+            val decor = activity.window?.decorView ?: return@runCatching
+            val layout = findChattingUILayout(decor) ?: return@runCatching
+            ensureLayoutAttachListener(layout)
+            trackLayout(layout)
+            scheduleReconcile(layout, RECONCILE_LAYOUT)
+            WeLogger.i(TAG, "late attach: reconciled existing chat layout (${activity.javaClass.simpleName})")
+        }.onFailure { WeLogger.w(TAG, "onLoaderReady failed", it) }
+    }
+
+    /** 在页面树里找 ChattingUILayout（只在补挂时调用一次，页面层级有限）。 */
+    private fun findChattingUILayout(view: View): ChattingUILayout? {
+        if (view is ChattingUILayout) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findChattingUILayout(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun cacheAnimationGroupFields() {

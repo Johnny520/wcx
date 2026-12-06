@@ -220,7 +220,12 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
                     m.parameterTypes.size == 3 &&
                         m.parameterTypes[0].name == "android.view.ContextMenu" &&
                         m.parameterTypes[1].name == "android.view.View" &&
-                        m.parameterTypes[2].name == "android.view.ContextMenu\$ContextMenuInfo"
+                        m.parameterTypes[2].name == "android.view.ContextMenu\$ContextMenuInfo" &&
+                        // 8.0.80 的 h1 是接口：声明的 a(...) 是抽象方法，
+                        // XposedBridge 对它直接抛 "Cannot hook abstract methods"。
+                        // 只取类里真正实现了的 create 入口。
+                        !Modifier.isAbstract(m.modifiers) &&
+                        !Modifier.isNative(m.modifiers)
                 }
             }.getOrDefault(emptyList())
         }.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }

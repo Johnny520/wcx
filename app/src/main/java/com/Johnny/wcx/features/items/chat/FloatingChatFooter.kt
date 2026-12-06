@@ -23,6 +23,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
+import com.Johnny.wcx.features.core.ILateAttach
 import com.Johnny.wcx.features.items.chat.FloatingChatFooter.bottomGapDp
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
@@ -31,6 +32,7 @@ import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.android.getTopMostActivity
 import com.Johnny.wcx.utils.android.constructor
 import kotlin.math.roundToInt
 
@@ -39,7 +41,7 @@ import kotlin.math.roundToInt
     categories = ["聊天"],
     description = "将聊天输入框改为悬浮卡片形式, 带有圆角、阴影和侧边距"
 )
-object FloatingChatFooter : ClickableFeature(), IResolveDex {
+object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
 
     private const val TAG = "FloatingChatFooter"
 
@@ -136,6 +138,26 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex {
                 (thisObject as? ChatFooter)?.let { unwatchBottomGap(it) }
             }
         }.onFailure { com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 onDetachedFromWindow 失败", it) }
+    }
+
+    /**
+     * 装载完成后的补挂（见 [ILateAttach]）：v349 起装载在后台线程进行，冷启动时
+     * ChatFooter 可能先于我们的 hook 建好 —— 构造器 / attach / refreshBottomHeight
+     * 三个 hook 全部错过，悬浮样式就一直不生效。这里对当前已存在的 ChatFooter
+     * 补一次完整应用（不在聊天页时 findChatFooter 返回 null，无害）。
+     */
+    override fun onLoaderReady() {
+        if (!isActive) return
+        runCatching {
+            val activity = getTopMostActivity() ?: return@runCatching
+            // 只在聊天页做遍历：首页等其他页面的视图树不扫（避免无谓的主线程开销）。
+            if (!activity.javaClass.name.contains("Chatting")) return@runCatching
+            val footer = findChatFooter(activity) ?: return@runCatching
+            applyDrawingStyle(footer)
+            applySideMargins(footer)
+            watchBottomGap(footer)
+            WeLogger.i(TAG, "late attach: applied floating style to existing footer (${activity.javaClass.simpleName})")
+        }.onFailure { WeLogger.w(TAG, "onLoaderReady failed", it) }
     }
 
     /** Sets the outline provider, corner clipping, and elevation — all drawing properties
