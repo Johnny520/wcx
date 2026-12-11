@@ -263,11 +263,19 @@ object QuickBackToBottom : SwitchFeature(), IResolveDex {
         bubble.layoutParams = lp
     }
 
-    /** 距最新消息还剩多少像素可滚。RecyclerView 桩 (HOST. 前缀) 直接提供这三个公开方法。 */
-    private fun distanceToBottom(recycler: ChattingRecyclerView): Int {
-        val rv = recycler as? androidx.recyclerview.widget.RecyclerView ?: return 0
-        return (rv.computeVerticalScrollRange() - rv.computeVerticalScrollOffset() -
-            rv.computeVerticalScrollExtent()).coerceAtLeast(0)
+    /**
+     * 距最新消息还剩多少像素可滚。
+     *
+     * 直接调桩上声明的方法，不写 `as? RecyclerView`：模块自带一份 androidx.recyclerview，
+     * 与宿主那份未必是同一个类，cast 失败会静默返回 0 —— 气泡就再也不出现。
+     * 读不到只可能是宿主结构变了：打一行 D，按「已贴底」处理（不显示气泡）。
+     */
+    private fun distanceToBottom(recycler: ChattingRecyclerView): Int = runCatching {
+        (recycler.computeVerticalScrollRange() - recycler.computeVerticalScrollOffset() -
+            recycler.computeVerticalScrollExtent()).coerceAtLeast(0)
+    }.getOrElse {
+        WeLogger.d(TAG, "读取滚动位置失败（${it.javaClass.simpleName}），气泡按贴底处理")
+        0
     }
 
     /**
