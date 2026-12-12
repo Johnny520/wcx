@@ -208,7 +208,15 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
                         .invoke(position)
                 }.getOrNull() ?: return@hookAfter
 
+                // 8.0.81：会话模型拆成 m4 → i9 → tm.j2，field_username 不在 getItem 返回
+                // 对象的字段链上（m4 只有 r2/s2/t2），左划菜单因 talker 恒为 null 完全失效。
+                // m4.getKey() 内部就是 tm.j2.e1()（返回 field_username），优先用它；
+                // 旧版本仍走字段链兜底。
                 val talker = runCatching {
+                    conversation.reflekt()
+                        .firstMethodOrNull { name = "getKey"; parameterCount = 0 }
+                        ?.invoke() as? String
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: runCatching {
                     conversation.reflekt()
                         .firstFieldOrNull { name = "field_username"; superclass() }
                         ?.get() as? String
