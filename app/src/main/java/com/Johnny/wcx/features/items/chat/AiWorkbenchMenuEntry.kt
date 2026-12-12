@@ -37,9 +37,10 @@ object AiWorkbenchMenuEntry : ApiFeature(), WeChatMessageContextMenuApi.IMenuIte
     private const val MENU_ID = 777900
 
     override fun onEnable() {
-        // 8.0.81 应用户要求：AI 工作台入口恢复为「聊天页任意位置双击」（AiSuggestGesture），
-        // 长按消息菜单不再加项。保留 Feature 只是让设置页描述可见，不注册任何 provider。
-        WeLogger.i(TAG, "AI 工作台入口：聊天页双击（长按菜单项已停用）")
+        // 入口方式可切换（默认双击）：provider 常驻注册，菜单项是否出现由
+        // getMenuItems 按当前模式决定，切换即时生效。
+        runCatching { WeChatMessageContextMenuApi.addProvider(this) }
+            .onFailure { WeLogger.e(TAG, "注册 AI 助手菜单项失败", it) }
     }
 
     override fun onDisable() {
@@ -47,5 +48,34 @@ object AiWorkbenchMenuEntry : ApiFeature(), WeChatMessageContextMenuApi.IMenuIte
             .onFailure { WeLogger.w(TAG, "注销 AI 助手菜单项失败", it) }
     }
 
-    override fun getMenuItems(): List<WeChatMessageContextMenuApi.MenuItem> = emptyList()
+    override fun getMenuItems(): List<WeChatMessageContextMenuApi.MenuItem> {
+        // 入口是「双击」时，长按消息菜单里不加这一项。
+        if (AiConfig.isDoubleTapEntry) return emptyList()
+        return listOf(
+        WeChatMessageContextMenuApi.MenuItem(
+            MENU_ID,
+            "AI 助手",
+            ChatInfoIcon,
+            MaterialSymbols.Outlined.Summarize,
+            // 总开关关着就整项不出现；任何消息类型都能进工作台。
+            { _ -> AiConfig.isMasterEnabled },
+            multiSelect = WeChatMessageContextMenuApi.MultiSelectSupport.Unsupported,
+        ) { _, chattingContext, _ ->
+            val activity = runCatching { chattingContext.activity }.getOrNull()
+            val talker = runCatching { WeCurrentConversationApi.value }.getOrDefault("")
+            when {
+                activity == null -> showToast("没拿到聊天界面，稍后再试")
+                talker.isBlank() -> showToast("没识别到当前聊天")
+                else -> {
+                    // 会话名要读库，放到后台算完再弹面板。
+                    Thread({
+                        val title = runCatching { AiDigestSource.displayName(talker) }
+                            .getOrNull()?.takeIf { it.isNotBlank() } ?: talker
+                        AiWorkbench.show(activity, talker, title, talker.isGroupChatWxId)
+                    }, "WCX-AiWorkbenchOpen").start()
+                }
+            }
+        },
+        )
+    }
 }

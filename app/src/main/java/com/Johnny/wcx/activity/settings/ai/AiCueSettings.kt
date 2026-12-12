@@ -336,19 +336,70 @@ internal fun AiCueSettings(
         // 需要用户决定的开关都在这一张卡里，不再散落在功能列表。
         var summaryEnabled by remember { mutableStateOf(ChatAiSummary.isEnabled) }
         SoftCard(contentPadding = 0) {
-            // 8.0.81 起入口恢复为双击（应用户要求），开关同步恢复。
-            var suggestGesture by remember { mutableStateOf(AiConfig.isSuggestGestureEnabled) }
-            AiSwitchRow(
-                title = "双击打开 AI 工作台",
-                subtitle = "聊天页任意位置双击（输入栏内除外）打开工作台",
-                enabled = masterEnabled,
-                checked = suggestGesture,
-                onCheckedChange = {
-                    suggestGesture = it
-                    AiConfig.setSuggestGestureEnabled(it)
-                },
-                showDivider = true,
-            )
+            // 入口方式可切换：双击（默认）/ 长按消息菜单。
+            var entryMode by remember { mutableStateOf(AiConfig.workbenchEntryMode) }
+            var showEntryPicker by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = masterEnabled) { showEntryPicker = true }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("AI 工作台入口", fontSize = 15.sp, color = WxPalette.textPrimary())
+                    Text(
+                        text = "双击：聊天页任意位置双击（输入栏内除外）\n长按：长按任意消息 → 菜单里的「AI 助手」",
+                        fontSize = 11.sp,
+                        color = WxPalette.textSecondary(),
+                    )
+                }
+                Text(
+                    if (entryMode == AiConfig.ENTRY_MODE_LONG_PRESS) "长按消息" else "双击",
+                    fontSize = 13.sp,
+                    color = WxPalette.Accent,
+                )
+                Text("  ›", fontSize = 13.sp, color = WxPalette.textTertiary())
+            }
+            if (showEntryPicker) {
+                ScrimDialog(
+                    show = true,
+                    onDismissRequest = { showEntryPicker = false },
+                    title = "AI 工作台入口",
+                ) {
+                    listOf(
+                        AiConfig.ENTRY_MODE_DOUBLE_TAP to "双击聊天页（默认）",
+                        AiConfig.ENTRY_MODE_LONG_PRESS to "长按消息 → 菜单「AI 助手」",
+                    ).forEach { (mode, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (mode == entryMode) WxPalette.primarySoft()
+                                    else androidx.compose.ui.graphics.Color.Transparent,
+                                )
+                                .clickable {
+                                    entryMode = mode
+                                    AiConfig.setWorkbenchEntryMode(mode)
+                                    showEntryPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                color = if (mode == entryMode) WxPalette.Primary else WxPalette.textPrimary(),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (mode == entryMode) {
+                                Text("已选", fontSize = 11.sp, color = WxPalette.Primary)
+                            }
+                        }
+                    }
+                }
+            }
             AiSwitchRow(
                 title = "聊天记录 AI 总结",
                 subtitle = "聊天输入栏长按菜单里总结最近消息，接口同上",
