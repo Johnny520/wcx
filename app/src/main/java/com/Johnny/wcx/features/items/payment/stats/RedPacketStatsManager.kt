@@ -1,7 +1,6 @@
 package com.Johnny.wcx.features.items.payment.stats
 
 import android.content.Context
-import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.fs.KnownPaths
@@ -27,8 +26,6 @@ object RedPacketStatsManager {
 
     private const val TAG = "RedPacketStatsManager"
 
-    /** 功能开关配置键：与 @Feature(name=...) 保持一致（工程以 @Feature name 为 SP 键）。 */
-    private const val ENABLED_KEY = "抢红包金额统计"
 
     /** 最近记录列表展示条数上限（避免一次性加载过多数据）。 */
     private const val RECENT_LIMIT = 200
@@ -36,9 +33,15 @@ object RedPacketStatsManager {
     /** 进程级 IO 作用域：写库/导出都是短任务，随进程存活，不持有 Activity 引用。 */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 开关关闭时调用方不应进入本类任何读写路径。 */
-    fun isEnabled(): Boolean =
-        runCatching { WePrefs.getBoolOrFalse(ENABLED_KEY) }.getOrDefault(false)
+    /**
+     * 统计是否启用。
+     *
+     * v349 把「抢红包金额统计」从功能列表移除、统计卡片并入自动抢红包页之后，
+     * 原来那个独立开关（SP 键与 @Feature name 同名）再也没有 UI 可以打开，
+     * 旧用户默认就是 false —— 抢到红包也不记录，用户看到的就是「抢完没有统计数据」。
+     * 统计只是本地记录、无任何副作用，这里直接恒开。
+     */
+    fun isEnabled(): Boolean = true
 
     /**
      * 抢到红包成功后写入一条记录（非阻塞，内部切 IO 线程）。

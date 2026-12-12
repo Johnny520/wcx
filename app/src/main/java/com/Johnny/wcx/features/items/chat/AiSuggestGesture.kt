@@ -105,7 +105,12 @@ object AiSuggestGesture : ApiFeature() {
      * 「长按任意消息 → 菜单 → AI 助手」进入，这里不再挂任何 hook。
      */
     override fun onEnable() {
-        WeLogger.i(TAG, "双击手势已取消，AI 工作台改由消息长按菜单打开")
+        // 8.0.81 应用户要求恢复「聊天页任意位置双击 → AI 工作台」。
+        // 只观察不消费（不设置 param.result），微信自己的滚动 / 选词照常；
+        // 输入栏范围内的双击仍按选词处理，不抢（见 onDoubleTap 里的 insideInputBar）。
+        hookTouch("android.app.Activity")
+        hookTouch(MMF_ACTIVITY_CLASS)
+        WeLogger.i(TAG, "双击打开 AI 工作台：手势已挂载")
     }
 
     private fun hookTouch(className: String) {
