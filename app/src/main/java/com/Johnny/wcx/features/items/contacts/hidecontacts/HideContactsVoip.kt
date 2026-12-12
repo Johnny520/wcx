@@ -145,6 +145,12 @@ private fun rejectVoipMpCall(wxId: String) {
  * "not open multitalk receiver or black user" and returns without showing any UI).
  */
 private fun HideContacts.installMultiTalkHooks() {
+    // 微信 8.0.77+ 已移除多人通话：这些锚点在新版本解析不到，继续挂载只会带来
+    // 高频 ArrayIndexOutOfBoundsException（8.0.81 运行日志实锤）。直接跳过。
+    if (hostVersionAtLeast(8, 0, 77)) {
+        WeLogger.i(TAG, "MultiTalk hooks skipped: 8.0.77+ 已移除多人通话")
+        return
+    }
     if (methodMultiTalkOnInvite.isPlaceholder) {
         WeLogger.w(TAG, "onInviteMultiTalk wasn't resolved; multitalk invite hiding unavailable")
         return
