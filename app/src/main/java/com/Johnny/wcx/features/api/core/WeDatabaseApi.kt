@@ -754,28 +754,36 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
         }
     }
 
+    /** 按 wxid 取「备注」（conRemark）；群聊的备注就是群备注。查不到返回空串。 */
+    fun remarkOf(wxId: String): String {
+        if (wxId.isEmpty()) return ""
+        return try {
+            val result = executeQuery(
+                "SELECT r.conRemark FROM rcontact r WHERE r.username = ?",
+                arrayOf<Any>(wxId)
+            )
+            if (result.isEmpty()) "" else result[0].str("conRemark")
+        } catch (e: Exception) {
+            WeLogger.d(TAG, "failed to get remark; wxid=$wxId")
+            ""
+        }
+    }
+
     fun getDisplayName(convId: String): String {
         if (convId.isEmpty()) error("convId is empty")
         try {
             val isGroup = convId.isGroupChatWxId
             // 参数化而不是拼字符串：wxid 里的引号不必再手工转义，也不会随字段变化出错。
-            val sql = if (isGroup) {
-                "SELECT r.nickname FROM rcontact r WHERE r.username = ?"
-            } else {
-                "SELECT r.conRemark, r.nickname FROM rcontact r WHERE r.username = ?"
-            }
+            // 群聊也读 conRemark：很多人用「群备注」给群起可读的名字（如小区名），
+            // 之前群聊只取 nickname，导致 WCX 各处显示仍是原始群名。
+            val sql = "SELECT r.conRemark, r.nickname FROM rcontact r WHERE r.username = ?"
             val result = executeQuery(sql, arrayOf<Any>(convId))
             if (result.isEmpty()) return convId
 
             val row = result[0]
-            return if (isGroup) {
-                val nickname = row.str("nickname")
-                nickname.ifEmpty { convId }
-            } else {
-                val conRemark = row.str("conRemark")
-                val nickname = row.str("nickname")
-                conRemark.ifEmpty { nickname.ifEmpty { convId } }
-            }
+            val conRemark = row.str("conRemark")
+            val nickname = row.str("nickname")
+            return conRemark.ifEmpty { nickname.ifEmpty { convId } }
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get display name; wxid=$convId", e)
             return convId
