@@ -11,6 +11,8 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.WeLogger
 import org.luckypray.dexkit.DexKitBridge
+import com.tencent.mm.ui.chatting.gallery.ImageGalleryUI
+import dev.ujhhgtg.reflekt.reflekt
 
 @Feature(name = "自动查看原图", categories = ["聊天"], description = "在打开图片和视频时自动点击查看原图")
 object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
@@ -78,6 +80,19 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
                 }.onFailure { WeLogger.w(TAG, "自动点击原图按钮失败：${it.message}") }
             }
         }
+
+        // 8.0.81：原来依赖的 ImageGalleryUI.xa()/p8() 已没有任何调用者（死代码，
+        // dex 全量扫描 0 命中），自动点原图永远不会触发。改为在图片查看页 onResume 后
+        // 直接扫视图树找「查看原图 / 查看原视频」按钮并点击——不依赖任何内部方法锚点。
+        runCatching {
+            ImageGalleryUI::class.reflekt().firstMethodOrNull { name = "onResume" }?.hookAfter {
+                val activity = thisObject as? Activity ?: return@hookAfter
+                val decor = activity.window?.decorView ?: return@hookAfter
+                // 图片解码/按钮出现有延迟，分两档补扫；命中即停。
+                decor.post { runCatching { clickOriginalButton(activity) } }
+                decor.postDelayed({ runCatching { clickOriginalButton(activity) } }, 800L)
+            }
+        }.onFailure { WeLogger.w(TAG, "挂 ImageGalleryUI.onResume 失败", it) }
     }
 
     /**
