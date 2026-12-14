@@ -186,7 +186,6 @@ object SmartLongPressReply : ClickableFeature(),
 
     private fun generateReplies(text: String, talker: String): GenerateResult {
         if (text.isBlank()) return GenerateResult(emptyList(), "消息内容为空")
-        if (apiKey.isBlank()) return GenerateResult(emptyList(), "未配置 API Key")
 
         val requestUrl = normalizeApiUrl(apiUrl)
         // 风格=6 为自定义：使用用户填写的自定义系统提示词（未填则回退默认）
@@ -225,6 +224,54 @@ object SmartLongPressReply : ClickableFeature(),
             }
         } else {
             emptyList()
+        }
+
+        // ── 优先走统一 AI 接口 ────────────────────────────────────────────────
+        // 全模块只有一处配置入口：AI 助手 → 设置 → AI 接口（AiSettings / AiConfig）。
+        // 这里以前只读自己独立的 smart_reply_* 键：用户在 AI 设置里配好接口后，
+        // 长按依旧报「未配置 API Key」，表现为「配置了却用不了」。
+        // 现在先走统一配置（还能自动适配 OpenAI / Anthropic / Gemini / Ollama 协议），
+        // 独立配置只作为老版本用户的回落。
+        val unified = runCatching { TranslateSupport.aiConfig() }.getOrNull()
+        if (unified != null && unified.isUsable) {
+            val userPrompt = buildString {
+                if (contextMessages.isNotEmpty()) {
+                    appendLine("【聊天上下文, 按时间先后】")
+                    contextMessages.forEach { (role, content) ->
+                        appendLine((if (role == "user") "对方" else "我") + ": " + content)
+                    }
+                    appendLine()
+                }
+                appendLine("【需要回复的消息】")
+                append(text)
+            }
+            return TranslateSupport.chatCompletion(systemPrompt, userPrompt).fold(
+                onSuccess = { content ->
+                    val parsed = parseReplyContent(content)
+                    if (parsed.isEmpty()) {
+                        GenerateResult(emptyList(), "AI 未返回可用回复, 请重试或调大备选条数")
+                    } else {
+                        GenerateResult(parsed, null)
+                    }
+                },
+                onFailure = { e ->
+                    WeLogger.e(TAG, "smart reply via unified AI config failed: ${e.message}")
+                    GenerateResult(
+                        emptyList(),
+                        (e.message ?: "请求失败") +
+                            "\n可在「AI 助手 → 设置 → AI 接口」检查接口地址与 Key",
+                    )
+                },
+            )
+        }
+
+        // ── 回落：本功能独立配置（只在「长按智能回复」设置里填过的老用户）────────
+        if (apiKey.isBlank()) {
+            return GenerateResult(
+                emptyList(),
+                "未配置 AI 接口。请到「AI 助手 → 设置 → AI 接口」填写接口地址与 API Key，" +
+                    "或在「长按智能回复」设置里单独配置",
+            )
         }
 
         val requestBody = buildJsonObject {
@@ -301,15 +348,21 @@ object SmartLongPressReply : ClickableFeature(),
                 choice.jsonObject["message"]?.jsonObject
                     ?.get("content")?.jsonPrimitive?.contentOrNull
             }
-            contents.flatMap { it.split('\n') }
-                .map { it.trim().trim('"').trim() }
-                .filter { it.length >= 2 }
-                .distinct()
-                .take(count.coerceIn(1, 6))
+            contents.flatMap { parseReplyContent(it) }.distinct().take(count.coerceIn(1, 6))
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to parse smart reply response", e)
             emptyList()
         }
+    }
+
+    /** 把模型返回的一段文本按行拆成多条备选回复（去掉编号 / 引号 / 空行）。 */
+    private fun parseReplyContent(content: String): List<String> {
+        return content.split('\n')
+            .map { it.trim().trim('"').trim() }
+            .map { it.replace(Regex("^[0-9]+[.、)]\\s*"), "").trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(count.coerceIn(1, 6))
     }
 
     private fun extractServerError(body: String): String? = runCatching {
@@ -401,6 +454,11 @@ object SmartLongPressReply : ClickableFeature(),
                 title = { Text("长按智能回复 设置") },
                 text = {
                     DefaultColumn(scrollable = true) {
+                        Text(
+                            "默认跟随「AI 助手 → 设置 → AI 接口」里的配置，" +
+                                "下面留空即可；只有要给本功能单独指定接口时才需要填写。",
+                            fontSize = androidx.compose.material3.MaterialTheme.typography.bodySmall.fontSize,
+                        )
                         OutlinedTextField(
                             value = url,
                             onValueChange = { url = it },
@@ -504,7 +562,7 @@ object SmartLongPressReply : ClickableFeature(),
                             )
                         }
                         Text(
-                            "提示: 地址可填完整 /chat/completions 地址 (默认 DeepSeek); " +
+                            "提示: 留空则使用 AI 助手里配置的接口; 单独填写时地址可填完整 /chat/completions 地址, " +
                                 "兼容 OpenAI 接口的任意服务 (OpenAI/智谱/月之暗面/硅基流动等) 均可。\n" +
                                 "风格选「自定义」可填写自己的风格名与系统提示词。"
                         )

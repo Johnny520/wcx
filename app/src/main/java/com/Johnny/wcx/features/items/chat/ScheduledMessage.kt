@@ -77,6 +77,7 @@ import kotlin.io.path.absolutePathString
 object ScheduledMessage : ClickableFeature() {
 
     private const val TAG = "ScheduledMessage"
+
     private const val ALARM_ACTION = "com.Johnny.wcx.SCHEDULED_MESSAGE"
     private const val EXTRA_SCHEDULE_ID = "schedule_id"
 
@@ -453,18 +454,28 @@ object ScheduledMessage : ClickableFeature() {
      * 通过 TransparentActivity 拉起系统文件选择器，把选中的 Uri 内容拷贝到 moduleCache
      * 并把本地路径回调给调用方。IMAGE/VIDEO 走 PickVisualMedia，VOICE/FILE 走 OpenDocument。
      */
-    private fun pickMediaFile(
+    /**
+     * 通过 TransparentActivity 拉起系统文件选择器，把选中的 Uri 内容拷贝到 moduleCache
+     * 并把本地路径回调给调用方。
+     *
+     * 图片 / 视频支持**一次多选**（上限取系统相册允许的最大值，通常 100）：巡检类任务常常要在同一时间
+     * 往群里一口气发十几张图，逐个添加太费事。语音 / 普通文件仍为单选。
+     */
+    private fun pickMediaFiles(
         type: MessageType,
-        onPicked: (String) -> Unit
+        onPicked: (List<String>) -> Unit
     ) {
         TransparentActivity.launch(HostInfo.application) {
             if (type == MessageType.IMAGE || type == MessageType.VIDEO) {
                 val launcher = registerForActivityResult(
-                    ActivityResultContracts.PickVisualMedia()
-                ) { uri ->
+                    ActivityResultContracts.PickMultipleVisualMedia()
+                ) { uris ->
                     finish()
-                    if (uri == null) return@registerForActivityResult
-                    copyUriToCache(uri, type)?.let(onPicked)
+                    if (uris.isNullOrEmpty()) return@registerForActivityResult
+                    // 逐个拷进 moduleCache：系统给的 Uri 只是临时授权，任务要等定时触发后才发送，
+                    // 必须先把内容落到自己的目录里，否则到点时读不到。
+                    val paths = uris.mapNotNull { copyUriToCache(it, type) }
+                    if (paths.isNotEmpty()) onPicked(paths)
                 }
                 val visualMediaType = if (type == MessageType.IMAGE) {
                     ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -475,7 +486,6 @@ object ScheduledMessage : ClickableFeature() {
             } else {
                 val mimeTypes = when (type) {
                     MessageType.VOICE -> arrayOf("audio/*")
-                    MessageType.FILE -> arrayOf("*/*")
                     else -> arrayOf("*/*")
                 }
                 val launcher = registerForActivityResult(
@@ -483,7 +493,7 @@ object ScheduledMessage : ClickableFeature() {
                 ) { uri ->
                     finish()
                     if (uri == null) return@registerForActivityResult
-                    copyUriToCache(uri, type)?.let(onPicked)
+                    copyUriToCache(uri, type)?.let { onPicked(listOf(it)) }
                 }
                 launcher.launch(mimeTypes)
             }
@@ -872,7 +882,9 @@ object ScheduledMessage : ClickableFeature() {
                             MessageType.VOICE -> {
                                 Button(
                                     onClick = {
-                                        pickMediaFile(type) { path -> tempFilePath = path }
+                                        pickMediaFiles(type) { paths ->
+                                            paths.firstOrNull()?.let { tempFilePath = it }
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("选择语音文件") }
@@ -891,24 +903,40 @@ object ScheduledMessage : ClickableFeature() {
                                 )
                             }
                             MessageType.IMAGE, MessageType.VIDEO -> {
+                                Text(
+                                    "可一次选择多张${type.description}，选完自动加入消息段列表；" +
+                                        "同一任务的多个消息段会在设定时间按顺序连续发送（可用来一次发多条巡检图）。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Button(
                                     onClick = {
-                                        pickMediaFile(type) { path -> tempFilePath = path }
+                                        pickMediaFiles(type) { paths ->
+                                            if (paths.isNotEmpty()) {
+                                                segments = segments + paths.map { path ->
+                                                    MessageSegment(type = type, filePath = path)
+                                                }
+                                                runCatching {
+                                                    android.widget.Toast.makeText(
+                                                        HostInfo.application,
+                                                        "已添加 ${paths.size} 个${type.description}消息段",
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                showSegmentEditDialog = false
+                                                pendingSegmentType = null
+                                            }
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择${type.description}文件") }
-                                if (tempFilePath.isNotBlank()) {
-                                    Text(
-                                        "已选: ${tempFilePath.substringAfterLast('/')}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                ) { Text("选择${type.description}（可多选）") }
                             }
                             MessageType.FILE -> {
                                 Button(
                                     onClick = {
-                                        pickMediaFile(type) { path -> tempFilePath = path }
+                                        pickMediaFiles(type) { paths ->
+                                            paths.firstOrNull()?.let { tempFilePath = it }
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("选择文件") }
@@ -930,17 +958,26 @@ object ScheduledMessage : ClickableFeature() {
                     }) { Text("取消") }
                 },
                 confirmButton = {
-                    Button(onClick = {
-                        val newSegment = MessageSegment(
-                            type = type,
-                            content = tempContent,
-                            filePath = tempFilePath,
-                            duration = tempDuration.toIntOrNull() ?: 0
-                        )
-                        segments = segments + newSegment
-                        showSegmentEditDialog = false
-                        pendingSegmentType = null
-                    }) { Text("添加") }
+                    if (type == MessageType.IMAGE || type == MessageType.VIDEO) {
+                        // 图片 / 视频在选择时已经直接写入 segments，这里只留一个关闭入口，
+                        // 避免再点「添加」加出一个空文件段的脏数据。
+                        TextButton(onClick = {
+                            showSegmentEditDialog = false
+                            pendingSegmentType = null
+                        }) { Text("完成") }
+                    } else {
+                        Button(onClick = {
+                            val newSegment = MessageSegment(
+                                type = type,
+                                content = tempContent,
+                                filePath = tempFilePath,
+                                duration = tempDuration.toIntOrNull() ?: 0
+                            )
+                            segments = segments + newSegment
+                            showSegmentEditDialog = false
+                            pendingSegmentType = null
+                        }) { Text("添加") }
+                    }
                 }
             )
         }
