@@ -38,7 +38,17 @@ object FeaturesLoader {
         // Load what we can from cache. Items with *some* missing keys are still partially loaded —
         // their valid delegates work immediately; only the item itself is queued for re-resolution.
         val cacheFailedItems = loadDescriptorsFromCache(validItems)
-        val allBrokenItems = (outdatedItems + cacheFailedItems).distinct()
+        // 已经适配过、但锚点在本微信版本确实不存在的项：同版本不再重复弹窗（否则无限循环）
+        val (suppressedItems, allBrokenItems) = (outdatedItems + cacheFailedItems).distinct()
+            .partition { DexCacheManager.isSuppressed(it) }
+        if (suppressedItems.isNotEmpty()) {
+            WeLogger.i(
+                TAG,
+                "suppressing ${suppressedItems.size} item(s) already adapted but still missing anchors: " +
+                    suppressedItems.joinToString { (it as BaseFeature).displayName }
+            )
+        }
+        val suppressedNames = suppressedItems.mapNotNull { (it as? BaseFeature)?.displayName }.toSet()
 
         if (allBrokenItems.isNotEmpty())
             handleBrokenItems(allBrokenItems)
@@ -58,6 +68,12 @@ object FeaturesLoader {
 
                 if (isBroken && feature !is WeSettingsInjector) {
                     WeLogger.w(TAG, "skipping ${feature.name} — incomplete cache, awaiting re-resolution")
+                    return@forEach
+                }
+
+                // 已适配过但仍有缺失的项：跳过启动，也不再弹适配窗（部分能力本就不可用）
+                if (feature is BaseFeature && feature.displayName in suppressedNames) {
+                    WeLogger.i(TAG, "skipping ${feature.name} — 本微信版本缺少锚点，重复适配过，跳过且不再提示")
                     return@forEach
                 }
 

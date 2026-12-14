@@ -65,8 +65,15 @@ object WeContactApi : ApiFeature(), IResolveDex {
             }
         }
 
+    /**
+     * NetSceneVerifyUser 的构造器。
+     *
+     * 微信 8.0.81 起这个类被整体混淆（实际落在 kg5.r3，`com.tencent.mm.pluginsdk.model`
+     * 包下已经没有任何相关串），沿用 searchPackages 过滤会 0 命中 —— 而这个委托失败
+     * 又会被逐委托容错吞掉，结果是：每次启动缓存都缺 key、每次都弹「DEX 适配」、
+     * 点重启又弹，无限循环。这里只保留两个特征串做唯一约束（实测全 dex 唯一命中）。
+     */
     private val ctorNetSceneVerifyUser by dexConstructor {
-        searchPackages("com.tencent.mm.pluginsdk.model")
         matcher {
             usingEqStrings("MicroMsg.NetSceneVerifyUser.dkverify", "getLabelIdList, %s")
         }
@@ -74,10 +81,21 @@ object WeContactApi : ApiFeature(), IResolveDex {
 
     fun verifyUser(userId: String, ticket: String, scene: Int, privacy: Int = 0) {
         try {
-            val netScene = ctorNetSceneVerifyUser.newInstance(3, userId, ticket, scene, "", privacy)
+            val ctor = ctorNetSceneVerifyUser.constructor
+            // 8.0.81 的构造器是 8 参 (int, String, String, int, String, int, List, 回调)，
+            // 旧版本是 6 参；按实际参数个数补齐，避免 IllegalArgumentException 直接失败。
+            val args: Array<Any?> = when (ctor.parameterCount) {
+                6 -> arrayOf(3, userId, ticket, scene, "", privacy)
+                8 -> arrayOf(3, userId, ticket, scene, "", privacy, emptyList<Any?>(), null)
+                else -> {
+                    WeLogger.w(TAG, "unexpected NetSceneVerifyUser ctor arity: ${ctor.parameterCount}")
+                    arrayOf(3, userId, ticket, scene, "", privacy)
+                }
+            }
+            val netScene = ctor.newInstance(*args)
             WeNetSceneApi.sendNetScene(netScene)
         } catch (e: Exception) {
-            WeLogger.e("WeContactApi", "verifyUser failed", e)
+            WeLogger.e(TAG, "verifyUser failed", e)
         }
     }
 }

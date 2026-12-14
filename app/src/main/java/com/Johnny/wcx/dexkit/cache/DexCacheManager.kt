@@ -157,7 +157,52 @@ object DexCacheManager {
         cacheDir.listDirectoryEntries().forEach { path ->
             path.deleteIfExists()
         }
+        clearSuppressed()
         WeLogger.i(TAG, "all cache cleared")
+    }
+
+    // ── 「已经适配过、但锚点在本微信版本确实不存在」抑制表 ────────────────────
+    // resolveInlineDex 是逐委托容错的：某个锚点彻底失效时它不会抛异常，DexResolver
+    // 会把这个 item 记成「成功」并写缓存，但缓存里仍然缺这个 key → 下次启动又判
+    // outdated → 又弹「DEX 适配」→ 用户点重启 → 又弹，无限循环。
+    // 记录「功能名@微信版本」，同版本不再重复弹窗（版本一变 clearAllCache 会清空重试）。
+    private const val KEY_SUPPRESSED_ITEMS = "dex_adapt_suppressed_items"
+    private const val KEY_SUPPRESSED_VERSION = "dex_adapt_suppressed_version"
+
+    fun suppressItem(item: IResolveDex) {
+        if (item !is BaseFeature) return
+        val name = item.displayName
+        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
+        val items = readSuppressed(version)
+        if (!items.add(name)) return
+        WePrefs.putString(KEY_SUPPRESSED_VERSION, version)
+        WePrefs.putString(KEY_SUPPRESSED_ITEMS, items.joinToString("\n"))
+        WeLogger.w(
+            TAG,
+            "adapted but still incomplete: [$name] (host $version) — will not prompt again until host changes",
+        )
+    }
+
+    fun isSuppressed(item: IResolveDex): Boolean {
+        if (item !is BaseFeature) return false
+        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
+        return item.displayName in readSuppressed(version)
+    }
+
+    fun clearSuppressed() {
+        runCatching {
+            WePrefs.putString(KEY_SUPPRESSED_ITEMS, "")
+            WePrefs.putString(KEY_SUPPRESSED_VERSION, "")
+        }.onFailure { WeLogger.w(TAG, "clearSuppressed failed", it) }
+    }
+
+    private fun readSuppressed(version: String): MutableSet<String> {
+        if (version.isBlank()) return mutableSetOf()
+        if (WePrefs.getString(KEY_SUPPRESSED_VERSION).orEmpty() != version) return mutableSetOf()
+        return WePrefs.getString(KEY_SUPPRESSED_ITEMS).orEmpty()
+            .split('\n')
+            .filter { it.isNotBlank() }
+            .toMutableSet()
     }
 
     fun getOutdatedItems(items: List<IResolveDex>): List<IResolveDex> =
