@@ -135,10 +135,13 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         }
     }
 
-    private val classAvatarDrawable by dexClass {
-        searchPackages("com.tencent.mm.feature.avatar")
+    private val classAvatarDrawable by dexClass(allowFailure = true) {
+        // 8.0.81：com.tencent.mm.feature.avatar 包被 R8 合并（实测为 pw/r），
+        // 且「imageView is null」日志串已被删除 —— 原三串 AND 锚点 0 命中，
+        // 而这里没有 allowFailure，解析失败会把整个「自定义好友头像」装挂。
+        // 「?access_token=」仍唯一引用该类（pw/r#ik(String,String,String)V），用它定位。
         matcher {
-            usingEqStrings("MicroMsg.AvatarDrawable", "imageView is null", "?access_token=")
+            usingEqStrings("?access_token=")
         }
     }
 
@@ -149,10 +152,15 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
     // （头像替换是幂等覆盖，多点 hook 无副作用，且能覆盖聊天/通讯录/朋友圈不同入口）。
     private val methodFeatureAvatarSimple1 by dexMethod(allowMultiple = true, allowFailure = true) {
         matcher {
-            declaredClass(classAvatarDrawable.clazz)
+            // 8.0.81：不再依赖 AvatarDrawable 类的 (ImageView,String)V 方法（新版只剩
+            // (ImageView,String,boolean)V）。方法级锚点：引用 AvatarDrawable TAG 且形状为
+            // (ImageView,String,boolean)V —— 8.0.81 唯一命中 pw/r#Tj(ImageView,String,Z)V，
+            // 就是头像加载入口。
+            usingEqStrings("MicroMsg.AvatarDrawable")
             paramTypes(
                 "android.widget.ImageView",
-                "java.lang.String"
+                "java.lang.String",
+                "boolean"
             )
             returnType(Void.TYPE)
         }

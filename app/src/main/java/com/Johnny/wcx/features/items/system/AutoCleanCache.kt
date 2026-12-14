@@ -82,29 +82,20 @@ object AutoCleanCache : ClickableFeature() {
             try {
                 WeLogger.d(TAG, "deleting $path")
                 if (path.exists()) {
-                    // 保留 WCX/upload 子目录，避免 REST API 上传临时文件被误删
-                    val wcxUploadDir = path / "WCX" / "upload"
-                    if (wcxUploadDir.exists()) {
-                        // 遍历删除除 WCX/upload 之外的所有内容
-                        path.toFile().listFiles()?.forEach { file ->
-                            if (file.name == "WCX") {
-                                // 对 WCX 目录，保留 upload 子目录
-                                file.listFiles()?.forEach { wcxChild ->
-                                    if (wcxChild.name != "upload") {
-                                        val childPath = wcxChild.toPath()
-                                        totalDeletedBytes += calculateSize(childPath)
-                                        childPath.deleteRecursively()
-                                    }
-                                }
-                            } else {
-                                val childPath = file.toPath()
-                                totalDeletedBytes += calculateSize(childPath)
-                                childPath.deleteRecursively()
-                            }
-                        }
-                    } else {
-                        totalDeletedBytes += calculateSize(path)
-                        path.deleteRecursively()
+                    if (path.toFile().name == "WCX") {
+                        // 模块自己的缓存目录（cache/WCX）：panels 面板缓存、upload 上传临时文件、
+                        // 以及其他模块数据都放在这里，由各功能自行管理过期策略。
+                        // 之前这里只保留 WCX/upload，每 30 分钟的自动清理会把
+                        // cache/WCX/panels 整个删掉 —— 表现为「发完语音文件后面板就用不了了，
+                        // 得手动在文件管理器里重建目录」。模块自己的缓存整体跳过。
+                        return@forEach
+                    }
+                    // 微信自己的缓存目录：整体清掉，但其中的 WCX 子目录（模块缓存）跳过
+                    path.toFile().listFiles()?.forEach { file ->
+                        if (file.name == "WCX") return@forEach
+                        val childPath = file.toPath()
+                        totalDeletedBytes += calculateSize(childPath)
+                        childPath.deleteRecursively()
                     }
                 }
             } catch (e: Exception) {

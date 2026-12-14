@@ -348,6 +348,11 @@ object AiConfig {
      */
     const val KEY_SUGGEST_GESTURE = "ai_suggest_gesture"
 
+    /** AI 工作台入口方式：双击（默认）/ 长按消息菜单。 */
+    const val KEY_WORKBENCH_ENTRY = "ai_workbench_entry_mode"
+    const val ENTRY_MODE_DOUBLE_TAP = "double_tap"
+    const val ENTRY_MODE_LONG_PRESS = "long_press"
+
     /**
      * 自动回复的静默延迟（秒）：对方最后一条消息之后等这么久没新消息才回。
      *
@@ -600,6 +605,25 @@ object AiConfig {
         runCatching { WePrefs.putBool(KEY_SUGGEST_GESTURE, enabled) }
             .onFailure { WeLogger.e(TAG, "save suggest gesture failed", it) }
         WeLogger.i(TAG, "双击建议 -> ${if (enabled) "开" else "关"}")
+    }
+
+    /** AI 工作台入口方式（默认双击；可切成长按消息菜单）。 */
+    val workbenchEntryMode: String
+        get() {
+            if (!prefsAvailable) return ENTRY_MODE_DOUBLE_TAP
+            return runCatching { WePrefs.getStringOrDef(KEY_WORKBENCH_ENTRY, ENTRY_MODE_DOUBLE_TAP) }
+                .getOrDefault(ENTRY_MODE_DOUBLE_TAP)
+        }
+
+    /** 当前入口是否为「双击」。 */
+    val isDoubleTapEntry: Boolean
+        get() = workbenchEntryMode != ENTRY_MODE_LONG_PRESS
+
+    fun setWorkbenchEntryMode(mode: String) {
+        if (!prefsAvailable) return
+        runCatching { WePrefs.putString(KEY_WORKBENCH_ENTRY, mode) }
+            .onFailure { WeLogger.e(TAG, "save workbench entry mode failed", it) }
+        WeLogger.i(TAG, "AI 工作台入口 -> $mode")
     }
 
     /** 自动回复延迟（秒），不在六档内时回落到默认 8 秒。 */

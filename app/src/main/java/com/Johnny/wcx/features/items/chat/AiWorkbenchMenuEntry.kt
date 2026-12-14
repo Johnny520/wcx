@@ -37,6 +37,8 @@ object AiWorkbenchMenuEntry : ApiFeature(), WeChatMessageContextMenuApi.IMenuIte
     private const val MENU_ID = 777900
 
     override fun onEnable() {
+        // 入口方式可切换（默认双击）：provider 常驻注册，菜单项是否出现由
+        // getMenuItems 按当前模式决定，切换即时生效。
         runCatching { WeChatMessageContextMenuApi.addProvider(this) }
             .onFailure { WeLogger.e(TAG, "注册 AI 助手菜单项失败", it) }
     }
@@ -46,7 +48,10 @@ object AiWorkbenchMenuEntry : ApiFeature(), WeChatMessageContextMenuApi.IMenuIte
             .onFailure { WeLogger.w(TAG, "注销 AI 助手菜单项失败", it) }
     }
 
-    override fun getMenuItems(): List<WeChatMessageContextMenuApi.MenuItem> = listOf(
+    override fun getMenuItems(): List<WeChatMessageContextMenuApi.MenuItem> {
+        // 入口是「双击」时，长按消息菜单里不加这一项。
+        if (AiConfig.isDoubleTapEntry) return emptyList()
+        return listOf(
         WeChatMessageContextMenuApi.MenuItem(
             MENU_ID,
             "AI 助手",
@@ -71,5 +76,6 @@ object AiWorkbenchMenuEntry : ApiFeature(), WeChatMessageContextMenuApi.IMenuIte
                 }
             }
         },
-    )
+        )
+    }
 }

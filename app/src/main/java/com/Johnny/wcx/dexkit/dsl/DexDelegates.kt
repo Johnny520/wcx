@@ -338,9 +338,15 @@ class DexMethodDelegate internal constructor(
      * `descriptor == null` 必须算进来：解析未完成时调用方守卫会被 `false` 放行，
      * 随后 `.method` 抛 `Method not found for key: ...`（实测 8.0.76 反复抛出 15+ 次）。
      */
-    val isPlaceholder
-        get() = descriptor == null ||
-                descriptor!!.name == "Lcom/tencent/mm/ui/LauncherUI;->getInstance()Lcom/tencent/mm/ui/LauncherUI;"
+    val isPlaceholder: Boolean
+        get() {
+            val d = descriptor ?: return true
+            // 之前拿 d.name（只是方法名，如 "getInstance"）与完整签名比较，恒为 false：
+            // 占位符永远不被识别，调用方的 isPlaceholder 守卫全部失效，hook 会挂到占位符
+            // 描述的无参 LauncherUI.getInstance() 上（MultiTalk 相关 hook 因此高频
+            // ArrayIndexOutOfBoundsException 刷屏）。改比完整 descriptor。
+            return d.descriptor == "Lcom/tencent/mm/ui/LauncherUI;->getInstance()Lcom/tencent/mm/ui/LauncherUI;"
+        }
 
     fun setDescriptor(className: String, methodName: String, methodSign: String) =
         setDescriptor(DexMethodDescriptor(className, methodName, methodSign))

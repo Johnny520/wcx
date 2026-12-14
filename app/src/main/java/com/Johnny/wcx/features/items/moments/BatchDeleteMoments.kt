@@ -877,11 +877,29 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
             methodOpOnGYNetEnd.hookAfter {
                 val json = args.firstOrNull { it is JSONObject } as? JSONObject
                 if (json == null) {
-                    WeLogger.w(
-                        TAG,
-                        "onGYNetEnd 回包里没有 JSONObject，args=" +
-                            args.joinToString { it?.javaClass?.simpleName ?: "null" },
-                    )
+                    // 8.0.81：NetSceneSnsObjectOp.onGYNetEnd 形参变成
+                    // (int netId, int errType, int errCode, String errMsg, network.y0, byte[])，
+                    // 回包里没有 JSONObject —— 旧实现直接 return，导致回执永远填不上、
+                    // 批量删除第一条之后全部超时（用户看到的就是「选 10 条只删 1 条」）。
+                    //
+                    // deleteOne 是串行等待（任何时刻只有一条在途），所以直接用网络层结果
+                    // 归给唯一在途的 snsId：errType / errCode 都为 0 视为成功。
+                    val errType = args.getOrNull(1) as? Int ?: -1
+                    val errCode = args.getOrNull(2) as? Int ?: -1
+                    val only = deletingSnsIds.firstOrNull()
+                    if (only != null && deletingSnsIds.size == 1) {
+                        deleteResults[only] = if (errType == 0 && errCode == 0) 0 else if (errCode != 0) errCode else errType
+                        WeLogger.i(
+                            TAG,
+                            "onGYNetEnd（无 JSON）按网络层结果回填 snsId=$only errType=$errType errCode=$errCode",
+                        )
+                    } else {
+                        WeLogger.w(
+                            TAG,
+                            "onGYNetEnd 回包里没有 JSONObject 且无法归属（在途=${deletingSnsIds.size}），args=" +
+                                args.joinToString { it?.javaClass?.simpleName ?: "null" },
+                        )
+                    }
                     return@hookAfter
                 }
                 val outerCode = json.optInt("retcode", 0)

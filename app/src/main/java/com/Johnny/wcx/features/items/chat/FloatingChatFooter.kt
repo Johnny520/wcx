@@ -2,15 +2,19 @@ package com.Johnny.wcx.features.items.chat
 
 import android.app.Activity
 import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +62,16 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
     private const val MAX_BOTTOM_GAP = 24
     private const val MIN_ELEVATION = 0
     private const val MAX_ELEVATION = 16
+
+    // ── 外观样式 ────────────────────────────────────────────────────────────
+    // 0 = 跟随微信（默认，不动背景）；1 = Telegram 浅色（半透明白胶囊 + 细描边）；
+    // 2 = Telegram 深色；3 = 液态玻璃（跟随深浅色，高透明白 + 白描边，效果接近悬浮标题栏）。
+    private const val STYLE_FOLLOW_SYSTEM = 0
+    private const val STYLE_TG_LIGHT = 1
+    private const val STYLE_TG_DARK = 2
+    private const val STYLE_GLASS = 3
+
+    private var styleIndex by prefOption("floating_chat_footer_style", STYLE_FOLLOW_SYSTEM)
 
     private var cornerRadiusDp by prefOption("floating_chat_footer_corner_radius", DEFAULT_CORNER_RADIUS)
     private var sideMarginDp by prefOption("floating_chat_footer_side_margin", DEFAULT_SIDE_MARGIN)
@@ -188,6 +202,7 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
         }
         footer.clipToOutline = true
         footer.elevation = elevationDp * density
+        applyBackgroundStyle(footer)
         WeLogger.d(TAG, "applied drawing style: corner=${cornerRadiusDp}dp elev=${elevationDp}dp")
     }
 
@@ -219,7 +234,66 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
     private fun ensureDrawingStyle(footer: ChatFooter) {
         runCatching {
             if (!footer.clipToOutline) applyDrawingStyle(footer)
+            ensureBackgroundStyle(footer)
         }
+    }
+
+    /** footer → 上一次应用的 (样式*1000+圆角)，避免每帧都新建 GradientDrawable。 */
+    private val appliedStyle = java.util.WeakHashMap<ChatFooter, Int>()
+
+    private fun styleKey(): Int = styleIndex * 1000 + cornerRadiusDp
+
+    private fun ensureBackgroundStyle(footer: ChatFooter) {
+        if (appliedStyle[footer] == styleKey()) return
+        applyBackgroundStyle(footer)
+    }
+
+    /**
+     * 按「外观样式」给输入框换背景。
+     *
+     * 微信自带的 footer 背景是主题色纯色块，想做出 Telegram 那种胶囊感，只能自己塞一个
+     * 半透明圆角 drawable；圆角裁剪由 clipToOutline 负责，这里只需要颜色 / 描边 / 圆角半径。
+     * 0（跟随微信）时不动背景，保证默认行为与以前完全一致。
+     */
+    private fun applyBackgroundStyle(footer: ChatFooter) {
+        appliedStyle[footer] = styleKey()
+        if (styleIndex == STYLE_FOLLOW_SYSTEM) return
+        runCatching {
+            val density = footer.resources.displayMetrics.density
+            val night = (footer.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val fill: Int
+            val stroke: Int
+            when (styleIndex) {
+                STYLE_TG_LIGHT -> {
+                    fill = 0xF7FFFFFF.toInt()
+                    stroke = 0x1F000000
+                }
+                STYLE_TG_DARK -> {
+                    fill = 0xE62B2B2B.toInt()
+                    stroke = 0x33FFFFFF
+                }
+                else -> {
+                    fill = if (night) 0xCC1F1F1F.toInt() else 0xD9FFFFFF.toInt()
+                    stroke = 0x4DFFFFFF
+                }
+            }
+            footer.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerRadiusDp * density
+                setColor(fill)
+                setStroke(density.toInt().coerceAtLeast(1), stroke)
+            }
+            WeLogger.d(TAG, "applied background style=$styleIndex night=$night")
+        }.onFailure { WeLogger.w(TAG, "applyBackgroundStyle failed", it) }
+    }
+
+    private fun styleDisplayName(style: Int): String = when (style) {
+        STYLE_TG_LIGHT -> "Telegram 浅色"
+        STYLE_TG_DARK -> "Telegram 深色"
+        STYLE_GLASS -> "液态玻璃（跟随深浅色）"
+        else -> "跟随微信"
     }
 
     /** footer → 我们上一次写进去的 translationY（用来区分「微信改过」和「还是我们写的」）。 */
@@ -310,6 +384,7 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
         runCatching {
             appliedShift.keys.toList().forEach { footer ->
                 if (!footer.isAttachedToWindow) return@forEach
+                applyDrawingStyle(footer)
                 applySideMargins(footer)
                 applyBottomGap(footer)
             }
@@ -339,11 +414,22 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
             var sideInput by remember { mutableFloatStateOf(sideMarginDp.toFloat()) }
             var gapInput by remember { mutableFloatStateOf(bottomGapDp.toFloat()) }
             var elevInput by remember { mutableFloatStateOf(elevationDp.toFloat()) }
+            var styleInput by remember { mutableIntStateOf(styleIndex) }
 
             AlertDialogContent(
                 title = { Text("悬浮输入框") },
                 text = {
                     DefaultColumn {
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                // 点一下切到下一个预设，保存后立即生效
+                                styleInput = (styleInput + 1) % 4
+                            },
+                            headlineContent = { Text("外观样式: ${styleDisplayName(styleInput)}") },
+                            supportingContent = {
+                                Text("点击切换：跟随微信 → TG 浅色 → TG 深色 → 液态玻璃")
+                            }
+                        )
                         ListItem(
                             headlineContent = { Text("圆角半径: ${cornerInput.roundToInt()} dp") },
                             supportingContent = {
@@ -397,6 +483,7 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
                         sideMarginDp = sideInput.roundToInt()
                         bottomGapDp = gapInput.roundToInt()
                         elevationDp = elevInput.roundToInt()
+                        styleIndex = styleInput.coerceIn(0, 3)
                         reapplyToLiveFooters()
                         onDismiss()
                     }) { Text("确定") }

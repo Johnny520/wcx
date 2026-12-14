@@ -105,13 +105,18 @@ object AiSuggestGesture : ApiFeature() {
      * 「长按任意消息 → 菜单 → AI 助手」进入，这里不再挂任何 hook。
      */
     override fun onEnable() {
-        WeLogger.i(TAG, "双击手势已取消，AI 工作台改由消息长按菜单打开")
+        // 8.0.81 应用户要求恢复「聊天页任意位置双击 → AI 工作台」。
+        // 只观察不消费（不设置 param.result），微信自己的滚动 / 选词照常；
+        // 输入栏范围内的双击仍按选词处理，不抢（见 onDoubleTap 里的 insideInputBar）。
+        hookTouch("android.app.Activity")
+        hookTouch(MMF_ACTIVITY_CLASS)
+        WeLogger.i(TAG, "双击打开 AI 工作台：手势已挂载")
     }
 
     private fun hookTouch(className: String) {
-        // 总开关关掉就不挂 hook：分发路径上每条触摸都要跑，不值得挂着再判断。
-        if (!AiConfig.isMasterEnabled || !AiConfig.isSuggestGestureEnabled) {
-            WeLogger.i(TAG, "双击建议已关闭（或 AI 助手总开关已关），跳过手势挂载（$className）")
+        // 只要 AI 总开关开着就挂 hook（入口方式可运行时切换，见 handleTouch）。
+        if (!AiConfig.isMasterEnabled) {
+            WeLogger.i(TAG, "AI 助手总开关已关，跳过手势挂载（$className）")
             return
         }
         val method = runCatching {
@@ -124,8 +129,8 @@ object AiSuggestGesture : ApiFeature() {
     }
 
     private fun handleTouch(param: XC_MethodHook.MethodHookParam) {
-        // 设置里关掉后立即生效：hook 已挂上也不必等重启，读一次内存里的开关即可。
-        if (!AiConfig.isMasterEnabled || !AiConfig.isSuggestGestureEnabled) return
+        // 入口切成「长按消息菜单」后立即生效：hook 已挂上也不必等重启。
+        if (!AiConfig.isMasterEnabled || !AiConfig.isDoubleTapEntry) return
         val activity = param.thisObject as? Activity ?: return
         val event = param.args.getOrNull(0) as? MotionEvent ?: return
         if (activity.isFinishing || activity.isDestroyed) return

@@ -336,20 +336,68 @@ internal fun AiCueSettings(
         // 需要用户决定的开关都在这一张卡里，不再散落在功能列表。
         var summaryEnabled by remember { mutableStateOf(ChatAiSummary.isEnabled) }
         SoftCard(contentPadding = 0) {
-            // 双击已取消：容易和微信自己的选词 / 放大图片冲突，统一走消息长按菜单。
+            // 入口方式可切换：双击（默认）/ 长按消息菜单。
+            var entryMode by remember { mutableStateOf(AiConfig.workbenchEntryMode) }
+            var showEntryPicker by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(enabled = masterEnabled) { showEntryPicker = true }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("AI 工作台入口", fontSize = 15.sp, color = WxPalette.textPrimary())
                     Text(
-                        text = "长按任意一条消息（文字/图片/语音/视频/小程序）→ 菜单里点「AI 助手」。双击已取消。",
+                        text = "双击：聊天页任意位置双击（输入栏内除外）\n长按：长按任意消息 → 菜单里的「AI 助手」",
                         fontSize = 11.sp,
                         color = WxPalette.textSecondary(),
                     )
+                }
+                Text(
+                    if (entryMode == AiConfig.ENTRY_MODE_LONG_PRESS) "长按消息" else "双击",
+                    fontSize = 13.sp,
+                    color = WxPalette.Accent,
+                )
+                Text("  ›", fontSize = 13.sp, color = WxPalette.textTertiary())
+            }
+            if (showEntryPicker) {
+                ScrimDialog(
+                    show = true,
+                    onDismissRequest = { showEntryPicker = false },
+                    title = "AI 工作台入口",
+                ) {
+                    listOf(
+                        AiConfig.ENTRY_MODE_DOUBLE_TAP to "双击聊天页（默认）",
+                        AiConfig.ENTRY_MODE_LONG_PRESS to "长按消息 → 菜单「AI 助手」",
+                    ).forEach { (mode, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (mode == entryMode) WxPalette.primarySoft()
+                                    else androidx.compose.ui.graphics.Color.Transparent,
+                                )
+                                .clickable {
+                                    entryMode = mode
+                                    AiConfig.setWorkbenchEntryMode(mode)
+                                    showEntryPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                color = if (mode == entryMode) WxPalette.Primary else WxPalette.textPrimary(),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (mode == entryMode) {
+                                Text("已选", fontSize = 11.sp, color = WxPalette.Primary)
+                            }
+                        }
+                    }
                 }
             }
             AiSwitchRow(

@@ -310,17 +310,25 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
 
                         ListItem(
                             modifier = Modifier.clickable {
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = "排除会话（不自动回复）",
-                                        contacts = contactList,
-                                        initialSelectedWxIds = localExclude,
-                                        onDismiss = onDismiss,
-                                        onConfirm = { selected ->
-                                            localExclude = selected
-                                            onDismiss()
-                                        }
-                                    )
+                                // 有用户反馈点这里闪退：选择器依赖联系人全量数据 + 标签/分组，
+                                // 任何一处抛异常都不该把整个设置页带走。包住并给出可见提示，
+                                // 方便用户把错误发回来定位。
+                                runCatching {
+                                    showComposeDialog(context) {
+                                        ContactsSelector(
+                                            title = "排除会话（不自动回复）",
+                                            contacts = contactList,
+                                            initialSelectedWxIds = localExclude,
+                                            onDismiss = onDismiss,
+                                            onConfirm = { selected ->
+                                                localExclude = selected
+                                                onDismiss()
+                                            }
+                                        )
+                                    }
+                                }.onFailure {
+                                    WeLogger.e(TAG, "打开排除会话选择器失败", it)
+                                    showToast("打开排除会话失败：" + it.message)
                                 }
                             },
                             headlineContent = { Text("排除会话") },

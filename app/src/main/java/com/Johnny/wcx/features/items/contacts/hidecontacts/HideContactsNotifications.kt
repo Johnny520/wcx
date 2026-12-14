@@ -136,8 +136,8 @@ object HideContactsNotifications : ApiFeature(), IResolveDex {
      *
      * Everything is read from [WePrefs] (MMKV in `MULTI_PROCESS_MODE`) rather than from
      * [HideContacts]'s runtime state, because none of that state exists in `:push`:
-     * - `SwitchFeature` persists its on/off state under the feature's `technicalId`, so the 隐藏联系人 switch
-     *   is readable here;
+     * - `SwitchFeature` persists its on/off state under the feature's `name`（"隐藏联系人"）,
+     *   so the 隐藏联系人 switch is readable here;
      * - `HideContacts.hiddenContacts` is itself nothing but a [WePrefs] string-set read.
      *
      * `HideContacts.temporarilyShown` is intentionally *not* consulted — see the class KDoc.
@@ -213,7 +213,10 @@ object HideContactsNotifications : ApiFeature(), IResolveDex {
     }
 
     private fun isSuppressed(wxId: String): Boolean =
-        WePrefs.getBoolOrDef(HideContacts.technicalId, false) && wxId in HideContacts.hiddenContacts
+        // SwitchFeature 的开关状态持久化在 feature.name 下（"隐藏联系人"），
+        // 不是 technicalId —— 后者全包从未赋值、恒为空串，导致这里永远读到 false：
+        // 通知抑制 / 微信团队汇总提醒 / 密友消息震动全部失效。
+        WePrefs.getBoolOrDef(HideContacts.name, false) && wxId in HideContacts.hiddenContacts
 
     override fun onEnable() {
         // Both bodies only cancel the call; they mutate no WeChat state and so cannot re-trigger the

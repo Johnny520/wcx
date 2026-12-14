@@ -129,6 +129,11 @@ fun DexResolver(
             item.resolveAllDex(dexKit)
 
             DexCacheManager.saveItemCache(item)
+            // 逐委托容错会把「锚点在本版本彻底失效」也当成解析成功，缓存里依旧缺 key；
+            // 这里自检一次，仍不完整的记入抑制表，避免下次启动重复弹窗、点重启再弹。
+            if (!DexCacheManager.isItemCacheValid(item)) {
+                DexCacheManager.suppressItem(item)
+            }
             progressChannel.send(ScanProgress.Complete(displayName))
             ScanResult.Success(displayName)
         } catch (e: Exception) {

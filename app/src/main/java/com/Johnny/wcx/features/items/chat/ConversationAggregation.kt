@@ -260,7 +260,10 @@ object ConversationAggregation : ClickableFeature(),
     // reflecting its members' (still-unread) state.
     private val methodConversationStorageUpdateUnreadByTalker by dexMethod(allowFailure = true) {
         matcher {
-            usingStrings("MicroMsg.ConversationStorage", "update conversation failed")
+            // 8.0.81：原日志串「update conversation failed」已被删除（无任何引用）。
+            // 清未读方法改为 MicroMsg.ConversationStorage + atCount + UnReadInvite + attrflag
+            // （com.tencent.mm.storage.n4#e0(String)Z），用 UnReadInvite 与「更新」串区分。
+            usingEqStrings("MicroMsg.ConversationStorage", "UnReadInvite")
             paramTypes("java.lang.String")
             returnType("boolean")
         }
@@ -1154,7 +1157,9 @@ object ConversationAggregation : ClickableFeature(),
     private val methodMvvmConversationAdapterGetView by dexMethod(allowFailure = true) {
         matcher {
             declaredClass {
-                usingEqStrings("MicroMsg.ConversationAdapter.MvvmConversationAdapter", "Get Item duplicated: positionMaps: %s username [%s, %d] Map: %s datas: %d")
+                // 8.0.81：第二个日志串「Get Item duplicated: ...」已从 dex 删除，
+                // TAG 单串仍唯一命中 adapter 类（zt5.a1，继承 BaseAdapter，有 getView）。
+                usingEqStrings("MicroMsg.ConversationAdapter.MvvmConversationAdapter")
             }
             name = "getView"
         }

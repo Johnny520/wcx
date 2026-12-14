@@ -159,6 +159,9 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
 
     private const val TAG = "SwipeToDeleteConversation"
 
+    /** 微信「折叠置顶会话」行的 talker：这行由折叠控件渲染，不能套左滑容器（会把行变空白）。 */
+    private const val FOLD_CONVERSATION_TALKER = "message_fold"
+
     // WeChat has TWO home conversation-list adapters and picks one at runtime in MainUI.onCreate
     // (o75.s.f347101a.b()): the legacy ListView adapter com.tencent.mm.ui.conversation.p3
     // (ConversationWithCacheAdapter) and the newer MVVM adapter o75.v0
@@ -208,11 +211,24 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
                         .invoke(position)
                 }.getOrNull() ?: return@hookAfter
 
+                // 8.0.81：会话模型拆成 m4 → i9 → tm.j2，field_username 不在 getItem 返回
+                // 对象的字段链上（m4 只有 r2/s2/t2），左划菜单因 talker 恒为 null 完全失效。
+                // m4.getKey() 内部就是 tm.j2.e1()（返回 field_username），优先用它；
+                // 旧版本仍走字段链兜底。
                 val talker = runCatching {
+                    conversation.reflekt()
+                        .firstMethodOrNull { name = "getKey"; parameterCount = 0 }
+                        ?.invoke() as? String
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: runCatching {
                     conversation.reflekt()
                         .firstFieldOrNull { name = "field_username"; superclass() }
                         ?.get() as? String
                 }.getOrNull()
+
+                if (talker == FOLD_CONVERSATION_TALKER) {
+                    disableSwipeForFoldConversation(view)
+                    return@hookAfter
+                }
 
                 val ctx = view.context
                 val state = states.getOrPut(view) {
@@ -245,7 +261,12 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
     // per row and tagged so re-binds don't wrap twice.
     private fun setUpRow(row: View, s: SwipeState) {
         // Already wrapped this row (state is keyed by the row view, stable across recycles).
-        if (s.wrapper != null) return
+        if (s.wrapper != null) {
+            // 回收行上一次可能是「折叠置顶」行（当时 wrapper 被隐藏），
+            // 现在代表普通会话，必须恢复可见，否则整行内容不显示。
+            s.wrapper?.visibility = View.VISIBLE
+            return
+        }
 
         val group = row as? ViewGroup ?: return
 
@@ -399,6 +420,19 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
         s.content?.animate()?.cancel()
         applyTranslation(s, 0f)
         if (openState === s) openState = null
+    }
+
+    /**
+     * 「折叠置顶会话」行不参与左滑：该行显示的是折叠控件（普通会话内容的兄弟节点），
+     * 内容被我们的 wrapper 包住后折叠控件拿不到整行宽度，表现为整行空白。
+     * 与 WeKit 上游同名修复一致。
+     */
+    private fun disableSwipeForFoldConversation(row: View) {
+        val state = states[row] ?: return
+        runCatching { resetRow(state) }
+        state.talker = null
+        state.conversation = null
+        runCatching { state.wrapper?.visibility = View.GONE }
     }
 
     // Marks our wrapper so a re-bind can tell its own listener apart from WeChat's v3.

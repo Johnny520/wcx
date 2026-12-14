@@ -11,6 +11,8 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.WeLogger
 import org.luckypray.dexkit.DexKitBridge
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
 
 @Feature(name = "自动查看原图", categories = ["聊天"], description = "在打开图片和视频时自动点击查看原图")
 object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
@@ -78,6 +80,24 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
                 }.onFailure { WeLogger.w(TAG, "自动点击原图按钮失败：${it.message}") }
             }
         }
+
+        // 8.0.81：原来依赖的 ImageGalleryUI.xa()/p8() 已没有任何调用者（死代码，
+        // dex 全量扫描 0 命中），自动点原图永远不会触发。ImageGalleryUI 自己没有
+        // onResume（继承基类），这里直接 hook Activity.onResume，只在图片查看页
+        // 扫一次视图树找「查看原图 / 查看原视频」按钮并点击——不依赖任何内部锚点。
+        runCatching {
+            val onResume = Activity::class.java.getDeclaredMethod("onResume")
+            XposedBridge.hookMethod(onResume, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                    val activity = param.thisObject as? Activity ?: return
+                    if (activity.javaClass.name != "com.tencent.mm.ui.chatting.gallery.ImageGalleryUI") return
+                    val decor = activity.window?.decorView ?: return
+                    // 图片解码/按钮出现有延迟，分两档补扫；命中即停。
+                    decor.post { runCatching { clickOriginalButton(activity) } }
+                    decor.postDelayed({ runCatching { clickOriginalButton(activity) } }, 800L)
+                }
+            })
+        }.onFailure { WeLogger.w(TAG, "挂 Activity.onResume 失败", it) }
     }
 
     /**
