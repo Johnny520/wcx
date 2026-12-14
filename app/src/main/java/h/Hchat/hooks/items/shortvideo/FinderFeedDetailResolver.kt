@@ -12,6 +12,7 @@ import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -20,16 +21,12 @@ import java.util.concurrent.TimeUnit
 
 internal class FinderFeedDetailResolver private constructor(
     val runtimeKey: String,
-    private val requestConstructor: Constructor<*>
+    private val requestConstructor: Constructor<*>,
+    private val cgiStart: Method?,
+    private val cgiSubscribe: Method?
 ) {
     private val cache = ConcurrentHashMap<String, CachedFeed>()
 
-    /**
-     * 按目标构造器的实际参数个数构造请求对象。
-     *
-     * 4 参版本（8.0.79 及更早）直接传值；参数膨胀后的版本（8.0.80+）把前 4 个关键参数填上，
-     * 其余交给 Kotlin 默认参数（mask 位全部置 1），避免自己瞎猜 30 多个字段的含义。
-     */
     private fun buildRequestInstance(
         feedId: Long,
         nonceId: String,
@@ -44,13 +41,17 @@ internal class FinderFeedDetailResolver private constructor(
         if (types.size > 3) args[3] = clientId
         for (i in 4 until types.size) args[i] = defaultArgFor(types[i])
 
-        // Kotlin 合成构造器末尾是 (int mask, DefaultConstructorMarker)：mask 第 i 位为 1 表示第 i 个参数用默认值。
-        if (types.size >= 6 &&
-            types[types.size - 2] == java.lang.Integer.TYPE &&
-            types[types.size - 1].name == "kotlin.jvm.internal.DefaultConstructorMarker"
+        if (usesExtendedConstructor(types)) {
+            // 8.0.80 使用入口 scene、非空 feedUsername，并显式请求完整 FinderObject。
+            args[3] = 0
+            args[4] = ""
+            args[5] = true
+            args[types.size - 2] = -1 shl 6
+        } else if (types.size >= 6 &&
+            types[types.size - 2] == Int::class.javaPrimitiveType &&
+            types.last().name == "kotlin.jvm.internal.DefaultConstructorMarker"
         ) {
             args[types.size - 2] = -1 shl 4
-            args[types.size - 1] = null
         }
 
         return runCatching { requestConstructor.newInstance(*args) }.getOrElse { e ->
@@ -69,6 +70,23 @@ internal class FinderFeedDetailResolver private constructor(
         java.lang.Double.TYPE -> 0.0
         java.lang.Character.TYPE -> ' '
         else -> null
+    }
+
+    private fun sendRequest(request: Any): Boolean {
+        val start = cgiStart ?: return WeChatApis.network()?.sendRequest(request) == true
+        val subscribe = checkNotNull(cgiSubscribe)
+        val runner = KavaReflector.invokeOrThrow(start, request) ?: return false
+        val listenerType = subscribe.parameterTypes.single()
+        val listener = Proxy.newProxyInstance(listenerType.classLoader, arrayOf(listenerType)) { proxy, method, args ->
+            when (method.name) {
+                "call" -> args?.firstOrNull()
+                "equals" -> proxy === args?.firstOrNull()
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "Finder detail completion listener"
+                else -> null
+            }
+        }
+        return KavaReflector.invokeOrThrow(subscribe, runner, listener) != null
     }
 
     fun resolve(objectId: String, objectNonceId: String, commentScene: Int): Any? {
@@ -98,9 +116,11 @@ internal class FinderFeedDetailResolver private constructor(
         }
         val request = PendingRequest(feedId)
         pending[scene] = request
-        val sent = runCatching { WeChatApis.network()?.sendRequest(scene) == true }
-            .onFailure { request.failure = it }
-            .getOrDefault(false)
+        val sent = runCatching { sendRequest(scene) }.getOrElse {
+            pending.remove(scene, request)
+            HLog.e("$TAG 启动视频号详情请求失败: objectId=$objectId", it)
+            return null
+        }
         if (!sent) {
             pending.remove(scene)
             HLog.e("$TAG 发送视频号详情请求失败: objectId=$objectId")
@@ -166,37 +186,31 @@ internal class FinderFeedDetailResolver private constructor(
                     ?: locateCallbackMethod(owner.declaringClass)
             }
             if (constructor == null || callback == null) {
-                // 8.0.80 起请求构造器已重构：引用 CGI 串的类变成 35 参构造器 + 默认参数掩码，
-                // 原 6 参形状不再存在。这种「版本不兼容」是稳定失败：缓存标记后跳过每轮
-                // DexKit 扫描与重试，避免每次启动都刷「多次安装失败」。
-                if (isKnownIncompatible(prefs, runtimeKey)) return null
                 DexMethodCache.clear(prefs, runtimeKey, CACHE_CONSTRUCTOR)
                 DexMethodCache.clear(prefs, runtimeKey, CACHE_CALLBACK)
-                constructor = locateRequestConstructor(context)
-                if (constructor == null) {
-                    markKnownIncompatible(prefs, runtimeKey)
+                constructor = locateRequestConstructor(context) ?: return null
+                callback = locateCallbackMethod(constructor.declaringClass) ?: run {
+                    HLog.e("$TAG 找不到视频号详情响应回调: owner=${constructor.declaringClass.name}")
                     return null
                 }
-                callback = locateCallbackMethod(constructor.declaringClass) ?: return null
             }
             val resolvedConstructor = constructor ?: return null
             val resolvedCallback = callback ?: return null
+            val isCgi = resolvedCallback.parameterCount == 5
+            val cgiStart = if (isCgi) KavaReflector.findMethodRecursive(resolvedConstructor.declaringClass, "k")
+                ?.takeIf { it.returnType.name == "f06.g" } else null
+            val cgiSubscribe = cgiStart?.returnType?.declaredMethods?.singleOrNull {
+                it.name == "K" && it.returnType == cgiStart.returnType &&
+                    it.parameterTypes.singleOrNull()?.name == "ov5.a"
+            }
+            if (isCgi && cgiSubscribe == null) {
+                HLog.e("$TAG 找不到视频号详情 CGI 启动入口: owner=${resolvedConstructor.declaringClass.name}")
+                return null
+            }
             if (!installCallbackHook(resolvedCallback)) return null
             DexMethodCache.saveConstructor(prefs, runtimeKey, CACHE_CONSTRUCTOR, resolvedConstructor)
             DexMethodCache.save(prefs, runtimeKey, CACHE_CALLBACK, resolvedCallback)
-            return FinderFeedDetailResolver(runtimeKey, resolvedConstructor)
-        }
-
-        private const val CACHE_INCOMPATIBLE = "version_incompatible"
-
-        private fun isKnownIncompatible(prefs: android.content.SharedPreferences, key: String): Boolean {
-            // HLog 没有 d/i 级别；缓存命中说明已告警过一次，静默跳过即可
-            return prefs.getBoolean(CACHE_INCOMPATIBLE + key, false)
-        }
-
-        private fun markKnownIncompatible(prefs: android.content.SharedPreferences, key: String) {
-            prefs.edit().putBoolean(CACHE_INCOMPATIBLE + key, true).apply()
-            HLog.e("$TAG 微信已重构 findergetcommentdetail 请求构造器（35 参），主动拉取详情暂不可用，等待适配")
+            return FinderFeedDetailResolver(runtimeKey, resolvedConstructor, cgiStart, cgiSubscribe)
         }
 
         private fun locateCallbackMethod(owner: Class<*>): Method? {
@@ -224,14 +238,12 @@ internal class FinderFeedDetailResolver private constructor(
             return candidates.singleOrNull()
         }
 
-        /**
-         * 视频号详情请求构造器。
-         *
-         * 8.0.78 / 8.0.79 是 4 参 `(long feedId, String nonceId, int scene, int clientId)`；
-         * 8.0.80 起同一个 cgi 的构造器膨胀到 30+ 个参数（Kotlin data class，末尾多出
-         * `int mask + DefaultConstructorMarker`），精确 4 参匹配会得到 count=0，
-         * 于是「视频号详情解析」任务每次安装都失败。这里只校验前 4 个关键参数。
-         */
+        private fun usesExtendedConstructor(types: Array<Class<*>>): Boolean =
+            types.size == 34 && types[4] == String::class.java && types[5] == Boolean::class.javaPrimitiveType &&
+                types[32] == Int::class.javaPrimitiveType &&
+                (types[33].name == "kotlin.jvm.internal.j" ||
+                    types[33].name == "kotlin.jvm.internal.DefaultConstructorMarker")
+
         private fun isRequestConstructor(constructor: Constructor<*>): Boolean {
             val types = constructor.parameterTypes
             if (types.size < 4) return false
@@ -242,43 +254,48 @@ internal class FinderFeedDetailResolver private constructor(
         }
 
         private fun isCallbackMethod(method: Method, owner: Class<*>): Boolean {
+            if (method.declaringClass != owner || method.returnType != Void.TYPE ||
+                java.lang.reflect.Modifier.isStatic(method.modifiers)
+            ) return false
             val types = method.parameterTypes
-            return method.declaringClass == owner &&
-                method.returnType == Void.TYPE &&
-                types.size == 6 &&
-                types[0] == java.lang.Integer.TYPE &&
-                types[1] == java.lang.Integer.TYPE &&
-                types[2] == java.lang.Integer.TYPE &&
-                types[3] == String::class.java &&
-                !types[4].isPrimitive &&
-                types[5] == ByteArray::class.java
+            val intType = Int::class.javaPrimitiveType
+            if (types.size !in 5..6 || types[0] != intType || types[1] != intType) return false
+            return if (types.size == 5) {
+                types[2] == String::class.java &&
+                    types[3].name == "com.tencent.mm.protobuf.f" && !types[4].isPrimitive
+            } else {
+                types[2] == intType && types[3] == String::class.java &&
+                    !types[4].isPrimitive && types[5] == ByteArray::class.java
+            }
         }
 
         private fun installCallbackHook(method: Method): Boolean {
             if (!hookedCallbacks.add(method)) return true
+            val parsedResponse = method.parameterCount == 5
+            val errorIndex = if (parsedResponse) 0 else 1
             return runCatching {
                 HookRegistry.get().hook(method, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val scene = param.thisObject ?: return
                         val request = pending.remove(scene) ?: return
-                        val errType = (param.args.getOrNull(1) as? Number)?.toInt() ?: -1
-                        val errCode = (param.args.getOrNull(2) as? Number)?.toInt() ?: -1
-                        if (errType == 0 && errCode == 0) {
-                            request.finderObject = extractFinderObject(
-                                scene,
-                                param.args.getOrNull(4),
-                                param.args.getOrNull(5) as? ByteArray,
-                                request.feedId
-                            )
-                            if (request.finderObject == null) {
-                                request.failure = IllegalStateException("Finder detail response has no FinderObject")
-                            }
-                        } else {
-                            request.failure = IllegalStateException(
+                        try {
+                            val errType = (param.args.getOrNull(errorIndex) as? Number)?.toInt() ?: -1
+                            val errCode = (param.args.getOrNull(errorIndex + 1) as? Number)?.toInt() ?: -1
+                            check(errType == 0 && errCode == 0) {
                                 "Finder detail request failed: errType=$errType errCode=$errCode"
-                            )
+                            }
+                            val response = param.args.getOrNull(if (parsedResponse) 3 else 4)
+                            request.finderObject = if (parsedResponse) {
+                                response?.let { findFinderObject(it, request.feedId) }
+                            } else {
+                                extractFinderObject(scene, response, param.args.getOrNull(5) as? ByteArray, request.feedId)
+                            }
+                            checkNotNull(request.finderObject) { "Finder detail response has no FinderObject" }
+                        } catch (e: Exception) {
+                            request.failure = e
+                        } finally {
+                            request.completed.countDown()
                         }
-                        request.completed.countDown()
                     }
                 })
                 true

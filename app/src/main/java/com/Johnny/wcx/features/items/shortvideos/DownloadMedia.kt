@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.math.BigInteger
 import java.net.URL
 import java.nio.file.Path
@@ -52,8 +53,10 @@ object DownloadMedia : SwitchFeature(),
                 LinkIcon
             ) { _, mediaType, mediaList ->
                 if (mediaType == 2) {
-                    val imageUrls = mediaList.map { json ->
-                        "url" + "url_token"
+                    val imageUrls = mediaList.mapNotNull { mediaUrl(it) }
+                    if (imageUrls.isEmpty()) {
+                        showToast("没有可用的图片链接")
+                        return@MenuItem
                     }
 
                     copyToClipboard(imageUrls.joinToString("\n"))
@@ -62,12 +65,15 @@ object DownloadMedia : SwitchFeature(),
                 }
 
                 if (mediaType == 4) {
-                    val json = mediaList[0]
+                    val json = mediaList.firstOrNull() ?: run {
+                        showToast("没有可用的视频信息")
+                        return@MenuItem
+                    }
 
                     val clipItems = mutableListOf<Pair<String, String>>()
 
-                    val duration = json.getInt("videoDuration")
-                    val size = json.getInt("fileSize")
+                    val duration = json.optInt("videoDuration")
+                    val size = json.optInt("fileSize")
                     val displayDuration = "%02d:%02d:%02d".format(
                         Locale.CHINA,
                         duration / 3600, duration % 3600 / 60, duration % 60
@@ -76,16 +82,14 @@ object DownloadMedia : SwitchFeature(),
                     clipItems += "时长" to displayDuration
                     clipItems += "大小" to displaySize
 
-                    val cdnInfo = json.optJSONObject("media_cdn_info")
-                    if (cdnInfo == null || !cdnInfo.has("pcdn_url")) {
-                        val url = "url"
-                        val urlToken = "url_token"
-                        val decodeKey = "decodeKey"
-                        clipItems += "密链" to url + urlToken
-                        clipItems += "密钥" to decodeKey
-                    } else {
-                        clipItems += "链接" to "pcdn_url"
+                    val directUrl = pcdnUrl(json)
+                    val url = directUrl ?: mediaUrl(json) ?: run {
+                        showToast("没有可用的视频链接")
+                        return@MenuItem
                     }
+                    val decodeKey = if (directUrl == null) mediaField(json, "decodeKey", "decode_key") else ""
+                    clipItems += (if (decodeKey.isBlank()) "链接" else "密链") to url
+                    if (decodeKey.isNotBlank()) clipItems += "密钥" to decodeKey
 
                     copyToClipboard(clipItems.joinToString("\n") { pair -> "${pair.first}: ${pair.second}" })
                     showToast("已复制")
@@ -101,8 +105,10 @@ object DownloadMedia : SwitchFeature(),
                 DownloadIcon
             ) { _, mediaType, mediaList ->
                 if (mediaType == 2) {
-                    val imageUrls = mediaList.map { json ->
-                        "url" + "url_token"
+                    val imageUrls = mediaList.mapNotNull { mediaUrl(it) }
+                    if (imageUrls.isEmpty()) {
+                        showToast("没有可用的图片链接")
+                        return@MenuItem
                     }
 
                     CoroutineScope(Dispatchers.IO).launch {
@@ -113,23 +119,23 @@ object DownloadMedia : SwitchFeature(),
                 }
 
                 if (mediaType == 4) {
-                    val json = mediaList[0]
+                    val json = mediaList.firstOrNull() ?: run {
+                        showToast("没有可用的视频信息")
+                        return@MenuItem
+                    }
 
-                    val cdnInfo = json.optJSONObject("media_cdn_info")
-
-                    if (cdnInfo == null || !cdnInfo.has("pcdn_url")) {
-                        val url = "url"
-                        val urlToken = "url_token"
-                        val decodeKey = "decodeKey"
-
-                        CoroutineScope(Dispatchers.IO).launch {
-                            downloadAndDecryptVideo(decodeKey, url, urlToken)
-                        }
-                    } else {
-                        val pcdnUrl = "pcdn_url"
-
-                        CoroutineScope(Dispatchers.IO).launch {
-                            downloadPcdnVideo(pcdnUrl)
+                    val directUrl = pcdnUrl(json)
+                    val url = directUrl ?: mediaUrl(json) ?: run {
+                        WeLogger.w(TAG, "视频媒体缺少有效下载地址")
+                        showToast("没有可用的视频链接")
+                        return@MenuItem
+                    }
+                    val decodeKey = mediaField(json, "decodeKey", "decode_key")
+                    CoroutineScope(Dispatchers.IO).launch {
+                        if (directUrl != null || decodeKey.isBlank()) {
+                            downloadPcdnVideo(url)
+                        } else {
+                            downloadAndDecryptVideo(decodeKey, url)
                         }
                     }
 
@@ -139,6 +145,28 @@ object DownloadMedia : SwitchFeature(),
                 showToast("未知的媒体类型!")
             }
         )
+    }
+
+    private fun mediaField(json: JSONObject, vararg names: String): String =
+        names.firstNotNullOfOrNull { name ->
+            if (json.isNull(name)) null else json.optString(name).trim().takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+    private fun pcdnUrl(json: JSONObject): String? =
+        json.optJSONObject("media_cdn_info")?.let { httpUrl(mediaField(it, "pcdn_url")) }
+            ?: httpUrl(mediaField(json, "pcdn_url"))
+
+    private fun mediaUrl(json: JSONObject): String? {
+        val base = httpUrl(mediaField(json, "url")) ?: return null
+        return base + mediaField(json, "url_token", "urlToken")
+    }
+
+    private fun httpUrl(value: String): String? {
+        val uri = value.toUri()
+        return value.takeIf {
+            (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+                !uri.host.isNullOrBlank()
+        }
     }
 
     private suspend fun downloadImages(imageUrls: List<String>) = withContext(Dispatchers.IO) {
@@ -160,8 +188,7 @@ object DownloadMedia : SwitchFeature(),
 
     private suspend fun downloadAndDecryptVideo(
         decodeKey: String,
-        url: String,
-        urlToken: String
+        url: String
     ) = withContext(Dispatchers.IO) {
         showToastSuspend("正在下载视频...")
 
@@ -170,13 +197,13 @@ object DownloadMedia : SwitchFeature(),
         val tempFilePath = baseDir / "${fileName}.tmp"
         val finalFilePath = baseDir / fileName
 
-        val fullUrl = preferCompatibleVideoFormat(url + urlToken)
+        val fullUrl = preferCompatibleVideoFormat(url)
 
         runCatching {
+            val key = BigInteger(decodeKey)
             downloadFile(fullUrl, tempFilePath)
 
             showToastSuspend("正在解密视频...")
-            val key = BigInteger(decodeKey)
             decryptFile(tempFilePath, finalFilePath, key)
 
             tempFilePath.deleteIfExists()
