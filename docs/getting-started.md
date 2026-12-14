@@ -15,7 +15,7 @@ WCX 是一个基于 Xposed 框架的微信增强模块, 为微信提供大量额
 
 ### 宿主版本支持
 
-> 💡 **推荐使用微信 8.0.77 ~ 8.0.79**，这些版本完整支持且经过充分测试。
+> 💡 **推荐使用微信 8.0.77 ~ 8.0.81**，这些版本完整支持且经过充分测试。
 > 8.0.69 以下的低版本部分功能可能无法使用，不推荐使用。
 
 #### 国内版
@@ -24,7 +24,7 @@ WCX 是一个基于 Xposed 框架的微信增强模块, 为微信提供大量额
 |------|------|------|
 | ⚠️ 低版本 | < 8.0.69 | 不推荐，部分功能可能失效 |
 | 🔧 维护 | 8.0.69 ~ 8.0.76 | [8.0.69 官方](https://dldir1v6.qq.com/weixin/android/weixin8069android3040_0x2800455a_arm64.apk) [8.0.70 官方](https://dldir1v6.qq.com/weixin/android/weixin8070android3060_0x28004634_arm64_1.apk) [8.0.71 官方](https://dldir1v6.qq.com/weixin/android/weixin8071android3080_0x28004734_arm64.apk) [8.0.72 官方](https://dldir1v6.qq.com/weixin/android/weixin8072android3100_0x28004835_arm64.apk) [8.0.74 官方](https://dldir1v6.qq.com/weixin/android/weixin8074android3120_0x28004a36_arm64.apk) [8.0.76 官方](https://dldir1v6.qq.com/weixin/android/weixin8076android3120_0x28004c10_arm64.apk) |
-| ✅ 支持 | 8.0.77 ~ 8.0.79 | — |
+| ✅ 支持 | 8.0.77 ~ 8.0.81 | — |
 
 #### 国际版 (Google Play)
 
