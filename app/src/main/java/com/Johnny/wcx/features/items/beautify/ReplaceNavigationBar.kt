@@ -109,6 +109,10 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
     private var showFinderBadge by prefOption("nav_bar_show_finder_badge", true)
     private var hideLabels by prefOption("nav_bar_hide_labels", false)
     private var blurRadius by prefOption("nav_bar_blur_radius", 8)
+    /** 导航栏高度 (dp)：同时作用于悬浮玻璃栏与普通 Material 栏。 */
+    private var navBarHeightDp by prefOption("nav_bar_height", 56)
+    /** 悬浮模式：与屏幕底部的距离 (dp)，在系统导航条 padding 之上叠加。 */
+    private var navBarBottomGapDp by prefOption("nav_bar_bottom_gap", 12)
 
     private const val MIN_BLUR_RADIUS = 0
     private const val MAX_BLUR_RADIUS = 40
@@ -276,7 +280,7 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                             NavigationBar(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
+                                    .height(navBarHeightDp.dp),
                                 containerColor = backgroundColor
                             ) {
                                 TAB_ITEMS.forEachIndexed { index, item ->
@@ -377,7 +381,7 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                                             onClick = {},
                                         )
                                         .padding(
-                                            bottom = 12.dp + WindowInsets.navigationBars.asPaddingValues()
+                                            bottom = navBarBottomGapDp.dp + WindowInsets.navigationBars.asPaddingValues()
                                                 .calculateBottomPadding()
                                         ),
                                     // Spring target: on a tap this is the tapped tab, so the
@@ -412,6 +416,7 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                                     tabsCount = TAB_ITEMS.size,
                                     isBlurEnabled = useBackdrop,
                                     blurRadius = blurRadius.dp,
+                                    barHeight = (navBarHeightDp + 8).dp,
                                     colors = FloatingBottomBarDefaults.colors(
                                         containerColor = backgroundColor,
                                         indicatorColor = activeColor,
@@ -595,6 +600,8 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var useFloatingInput by remember { mutableStateOf(useFloating) }
+            var navHeightInput by remember { mutableFloatStateOf(navBarHeightDp.toFloat()) }
+            var navGapInput by remember { mutableFloatStateOf(navBarBottomGapDp.toFloat()) }
             var useBackdropInput by remember { mutableStateOf(useBackdrop) }
             var showFinderBadgeInput by remember { mutableStateOf(showFinderBadge) }
             var hideLabelsInput by remember { mutableStateOf(hideLabels) }
@@ -638,6 +645,28 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                             )
                         }
                         ListItem(
+                            headlineContent = { Text("导航栏高度: ${navHeightInput.roundToInt()} dp") },
+                            supportingContent = {
+                                Slider(
+                                    value = navHeightInput,
+                                    onValueChange = { navHeightInput = it },
+                                    valueRange = 40f..80f,
+                                    steps = 39
+                                )
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("与底部距离 (悬浮模式): ${navGapInput.roundToInt()} dp") },
+                            supportingContent = {
+                                Slider(
+                                    value = navGapInput,
+                                    onValueChange = { navGapInput = it },
+                                    valueRange = 0f..48f,
+                                    steps = 47
+                                )
+                            }
+                        )
+                        ListItem(
                             trailingContent = {
                                 Switch(
                                     hideLabelsInput,
@@ -667,6 +696,8 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                         hideLabels = hideLabelsInput
                         showFinderBadge = showFinderBadgeInput
                         blurRadius = blurRadiusInput.roundToInt()
+                        navBarHeightDp = navHeightInput.roundToInt()
+                        navBarBottomGapDp = navGapInput.roundToInt()
                         onDismiss()
                     }) { Text("确定") }
                 }

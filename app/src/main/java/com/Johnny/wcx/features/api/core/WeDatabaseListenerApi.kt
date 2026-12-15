@@ -291,6 +291,9 @@ object WeDatabaseListenerApi : ApiFeature() {
 
         if (isNewVersion) {
             hookNewQueryMethod()
+            // 8.0.72+ 部分查询（含朋友圈列表）改走 wcdb 直连，只 hook compat 包
+            // 会让「朋友圈查询增强」等 SQL 改写失效 —— 两个入口都挂，改写幂等。
+            hookWcdbDatabaseQuery()
         } else {
             hookOldQueryMethod()
         }
@@ -308,31 +311,52 @@ object WeDatabaseListenerApi : ApiFeature() {
             WeLogger.w(TAG, "rawQuery 未解析（新版本路径），查询监听不可用")
             return
         }
-        queryMethod.hookBefore {
-                try {
-                    if (queryListeners.isEmpty()) return@hookBefore
+        queryMethod.hookBefore { dispatchQuery(args) }
+    }
 
-                    val sql = args[0] as? String ?: return@hookBefore
-                    var currentSql = sql
-
-                    logWithStack("rawQuery", "N/A", args)
-
-                    queryListeners.forEach { listener ->
-                        listener.onQuery(currentSql)?.let { currentSql = it }
-                    }
-
-                    if (currentSql != sql) {
-                        args[0] = currentSql
-                        if (Preferences.verboseLog)
-                            WeLogger.d(
-                                TAG,
-                                "[rawQuery] SQL modified: $sql -> $currentSql, stack=${WeLogger.currentStackTrace}"
-                            )
-                    }
-                } catch (e: Throwable) {
-                    WeLogger.e(TAG, "New version query dispatch failed", e)
-                }
+    /**
+     * wcdb 直连入口（com.tencent.wcdb.database.SQLiteDatabase.rawQuery）。
+     * 8.0.72+ 微信的部分查询不再经过 compat 包装层；不挂这个入口的话
+     * 「朋友圈查询增强」等依赖 SQL 改写的功能会整体失效。
+     * 老版本没有该类（或签名不同）时静默跳过。
+     */
+    private fun hookWcdbDatabaseQuery() {
+        val cls = runCatching { Class.forName("com.tencent.wcdb.database.SQLiteDatabase") }.getOrNull() ?: return
+        val queryMethod = runCatching {
+            cls.reflekt().firstMethodOrNull {
+                name = "rawQuery"
+                parameters(String::class, Array<Any>::class)
             }
+        }.getOrNull() ?: return
+        WeLogger.i(TAG, "hook wcdb.database rawQuery for SQL rewrite")
+        queryMethod.hookBefore { dispatchQuery(args) }
+    }
+
+    /** 两个 rawQuery 入口共用的改写逻辑：SQL 改写是幂等的，双入口重复命中无害。 */
+    private fun dispatchQuery(args: Array<out Any?>) {
+        try {
+            if (queryListeners.isEmpty()) return
+
+            val sql = args[0] as? String ?: return
+            var currentSql = sql
+
+            logWithStack("rawQuery", "N/A", args)
+
+            queryListeners.forEach { listener ->
+                listener.onQuery(currentSql)?.let { currentSql = it }
+            }
+
+            if (currentSql != sql) {
+                args[0] = currentSql
+                if (Preferences.verboseLog)
+                    WeLogger.d(
+                        TAG,
+                        "[rawQuery] SQL modified: $sql -> $currentSql, stack=${WeLogger.currentStackTrace}"
+                    )
+            }
+        } catch (e: Throwable) {
+            WeLogger.e(TAG, "New version query dispatch failed", e)
+        }
     }
 
     private fun hookOldQueryMethod() {

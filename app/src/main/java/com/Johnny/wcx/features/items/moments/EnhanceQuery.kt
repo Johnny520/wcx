@@ -31,6 +31,9 @@ object EnhanceQuery : SwitchFeature(), WeDatabaseListenerApi.IQueryListener {
 
     private fun rewriteSql(sql: String): String {
         if (!sql.contains("select *,rowid from SnsInfo", false)) return sql
+        // 幂等守卫：rawQuery 现在有两个入口（compat + wcdb.database），同一条 SQL
+        // 可能被两个 hook 依次改写，重复替换会拼出多余的 "(1=1 or ..."。
+        if (sql.contains("(1=1 or snsId >= ", false)) return sql
 
         var newSql = sql
 

@@ -172,6 +172,9 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     // Radius of the glass blur, in dp. Higher = frostier / less legible content behind the bar.
     blurRadius: Dp = 8.dp,
+    // Bar height (glass pill). The non-glass body and the indicator pill derive from it
+    // (-8dp), so the default reproduces the old 64/56/56 layout exactly.
+    barHeight: Dp = 64.dp,
     colors: FloatingBottomBarColors = FloatingBottomBarDefaults.colors(),
     content: @Composable RowScope.() -> Unit
 ) {
@@ -385,8 +388,9 @@ fun FloatingBottomBar(
                             Modifier.background(containerColor, pillShape)
                         }
                     )
+
                     .then(interactiveHighlight?.modifier ?: Modifier)
-                    .height(64.dp)
+                    .height(barHeight)
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content
@@ -423,7 +427,7 @@ fun FloatingBottomBar(
                             onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(interactiveHighlight?.modifier ?: Modifier)
-                        .height(56.dp)
+                        .height(barHeight - 8.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -484,7 +488,7 @@ fun FloatingBottomBar(
                                 alpha = dampedDragAnimation.pressProgress,
                             )
                         }
-                        .height(56.dp)
+                        .height(barHeight - 8.dp)
                         .width(tabWidthDp)
                 )
             } else {
@@ -498,7 +502,7 @@ fun FloatingBottomBar(
                         .then(dampedDragAnimation.modifier)
                         .clip(pillShape)
                         .background(colors.indicatorColor.copy(alpha = 0.15f), pillShape)
-                        .height(56.dp)
+                        .height(barHeight - 8.dp)
                         .width(tabWidthDp),
                     // Force start alignment for the Box container to prevent centering
                     contentAlignment = Alignment.CenterStart
@@ -510,7 +514,7 @@ fun FloatingBottomBar(
                                 .clearAndSetSemantics {}
                                 .wrapContentWidth(align = Alignment.Start, unbounded = true)
                                 .requiredWidth(with(density) { (totalWidthPx - 8.dp.toPx()).toDp() })
-                                .height(56.dp)
+                                .height(barHeight - 8.dp)
                                 .graphicsLayer {
                                     val progressOffset = dampedDragAnimation.value * tabWidthPx
                                     translationX = if (isLtr) -progressOffset else progressOffset
