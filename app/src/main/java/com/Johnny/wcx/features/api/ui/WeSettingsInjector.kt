@@ -328,6 +328,29 @@ object WeSettingsInjector : ApiFeature(), IResolveDex, WeChatInputBarApi.IInputB
         }
     }
 
+    /**
+     * 解析「新版设置页」的 BaseSettingItem 基类（动态代理要继承它才能把 WCX 入口插进列表）。
+     *
+     * 8.0.81 起：BaseSettingItem 被混淆后，旧锚点（activity/context/intent 三串同方法 +
+     * newtips 接口）彻底失效 —— 三串被拆进不同方法、newtips 接口也被移除，DexKit 必 0 命中，
+     * 表现就是设置入口消失（injectModern 直接抛异常）。
+     *
+     * 但 SettingGroupMain / SettingGroupAccountInfo 这些页面类名一直保留，而它们的直接父类
+     * 就是 BaseSettingItem（实测 8.0.81 = lf4.e），反射取父类跨版本都成立，DexKit 委托仅作回落。
+     */
+    private fun resolveBaseSettingItemClass(): Class<*> {
+        val viaSuper = runCatching {
+            "${PackageNames.WECHAT}.plugin.setting.ui.setting_new.settings.SettingGroupMain"
+                .toClassOrNull()?.superclass
+        }.getOrNull()?.takeIf { it != null && it != Any::class.java }
+        if (viaSuper != null) {
+            WeLogger.i(TAG, "BaseSettingItem resolved via SettingGroupMain.superclass: ${viaSuper.name}")
+            return viaSuper
+        }
+        WeLogger.w(TAG, "SettingGroupMain.superclass unavailable, falling back to dex anchor")
+        return classBaseSettingItem.clazz
+    }
+
     private fun injectModern() {
         "${PackageNames.WECHAT}.plugin.setting.ui.setting_new.settings.SettingGroupMain".toClassOrNull()
             ?: run {
@@ -338,7 +361,7 @@ object WeSettingsInjector : ApiFeature(), IResolveDex, WeChatInputBarApi.IInputB
         resolveMethodNames()
 
         val settingsManager = WeChatSettingsManager(
-            classBaseSettingItem.clazz, classBaseSettingSwitchItem.clazz, classSettingLocation.clazz, classSettingItemClassesProvider.clazz,
+            resolveBaseSettingItemClass(), classBaseSettingSwitchItem.clazz, classSettingLocation.clazz, classSettingItemClassesProvider.clazz,
             BaseSettingPrefUI::class.java, BaseSettingUI::class.java, methodResourceHelperGetStringById.method,
             mGetPageGroupItemClass, mGetLevel, mOnClick, mGetKey, mGetSettingLocation, mGetNameResId, mGetGroupNameResId, mGetSwitchState, mGetSwitchProperty
         )
