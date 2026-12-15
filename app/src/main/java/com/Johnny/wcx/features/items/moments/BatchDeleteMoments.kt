@@ -1408,6 +1408,10 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                         success++
                         consecutiveFail = 0
                         bumpTodayCount(1)
+                        // 8.0.81：微信自己的删除 UI 在发请求后还会立即删本地 SnsInfo 行
+                        // （SnsCommentDetailUI -> DAO f2.delete(snsId)）。只发请求不删本地的话，
+                        // 服务端删掉了本地朋友圈列表里却还在，用户看到的就是「删了没效果」。
+                        deleteLocalSns(item.snsId)
                     } else {
                         failed++
                         consecutiveFail++
@@ -1457,11 +1461,15 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
             deleteResults.clear()
             deletingSnsIds.add(snsId)
             val sent = runCatching {
+                // sendNetScene 返回 false 表示被微信 NetSceneQueue 的 forbid 机制拒了，
+                // 请求根本没入队；旧代码没接返回值，会白等 10 秒再换下一个候选。
                 WeNetSceneApi.sendNetScene(ctor.newInstance(snsId, candidate))
-                true
             }.getOrElse {
                 WeLogger.w(TAG, "opType=$candidate 发送失败", it)
                 false
+            }
+            if (!sent) {
+                WeLogger.w(TAG, "opType=$candidate 未能入队（网络队列忙/forbid），跳过该候选")
             }
             if (!sent) {
                 deletingSnsIds.remove(snsId)
@@ -1486,6 +1494,44 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
             Thread.sleep(800)
         }
         return -1
+    }
+
+    /**
+     * 本地删除：与微信自己的删除 UI 一致，删掉 SnsInfo 表里这条记录（按 snsId）。
+     *
+     * 8.0.81：DAO（com.tencent.mm.plugin.sns.storage.f2）上的 `delete(long)` 打印
+     * `delete snsId:%s`，内部走 SnsInfoStorage.delete("SnsInfo", "snsId=?", [snsId])。
+     */
+    private fun deleteLocalSns(snsId: Long): Boolean {
+        return runCatching {
+            val storage = resolveSnsInfoStorage()
+            if (storage == null) {
+                WeLogger.w(TAG, "本地删除跳过：SnsInfoStorage 未就绪 snsId=$snsId")
+                return false
+            }
+            val dao = resolveSnsDao(storage)
+            if (dao == null) {
+                WeLogger.w(TAG, "本地删除跳过：SnsInfo DAO 未就绪 snsId=$snsId")
+                return false
+            }
+            val m = dao.javaClass.methods.firstOrNull { mm ->
+                mm.name == "delete" && mm.parameterCount == 1 &&
+                    (mm.parameterTypes[0] == Long::class.javaPrimitiveType ||
+                        mm.parameterTypes[0] == java.lang.Long::class.java) &&
+                    (mm.returnType == Boolean::class.javaPrimitiveType ||
+                        mm.returnType == java.lang.Boolean::class.java)
+            }
+            if (m == null) {
+                WeLogger.w(TAG, "本地删除跳过：DAO 上没有 delete(long) snsId=$snsId")
+                return false
+            }
+            val deleted = m.invoke(dao, snsId) as? Boolean ?: false
+            WeLogger.i(TAG, "本地删除 snsId=$snsId ok=$deleted")
+            deleted
+        }.getOrElse {
+            WeLogger.w(TAG, "本地删除异常 snsId=$snsId: ${it.message}")
+            false
+        }
     }
 
     private fun sleepSafe(ms: Long) {

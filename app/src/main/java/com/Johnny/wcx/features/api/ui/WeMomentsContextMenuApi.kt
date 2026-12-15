@@ -86,14 +86,27 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             usingStrings("onMMCreateContextMenu error")
         }
     }
-    private val methodOnItemSelected by dexMethod {
+    /**
+     * 朋友圈菜单点击后的分发入口 `listener.c.onMMMenuItemSelected(MenuItem, int)`。
+     *
+     * 8.0.81 适配：旧锚点要求「三条日志串同时出现在同一个方法里」，但 8.0.81 把
+     * `send photo fail, mediaObj is null` / `mediaObj is null, send failed!` 移到了
+     * 同类的 `r(Context)`，只有 `delete comment fail!!! snsInfo is null` 还留在
+     * `onMMMenuItemSelected` 里 → 旧 matcher 0 命中且本委托没开 allowFailure，
+     * onEnable 抛异常，**后续所有 hook（含 improve 三个点击入口）全部没装上**，
+     * 表现就是长按菜单的「转发 / 一键转发」点了毫无反应。
+     *
+     * 新锚点：包 + 方法名 + 签名 + 保留下来的那条唯一日志串（8.0.81 实测唯一命中
+     * `com.tencent.mm.plugin.sns.ui.listener.c.onMMMenuItemSelected`）。
+     */
+    private val methodOnItemSelected by dexMethod(allowMultiple = true, allowFailure = true) {
         searchPackages("com.tencent.mm.plugin.sns.ui.listener")
         matcher {
-            usingStrings(
-                "delete comment fail!!! snsInfo is null",
-                "send photo fail, mediaObj is null",
-                "mediaObj is null, send failed!"
-            )
+            name = "onMMMenuItemSelected"
+            paramCount(2)
+            paramTypes("android.view.MenuItem", "int")
+            returnType(Void.TYPE)
+            usingStrings("delete comment fail!!! snsInfo is null")
         }
     }
     private val methodImproveOnItemSelectedRegister2 by dexMethod(allowFailure = true) {
@@ -191,8 +204,19 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             }
         WeLogger.i(TAG, "朋友圈长按菜单已挂 ${allCreateMethods.size} 个创建入口")
 
-        methodOnItemSelected.method.hookAfter {
-            handleSelectMenu(this)
+        val selectMethods = runCatching { methodOnItemSelected.candidateMethods() }
+            .getOrDefault(emptyList())
+        if (selectMethods.isEmpty()) {
+            WeLogger.w(TAG, "朋友圈菜单点击入口未定位，长按菜单项点击不会生效")
+        } else {
+            selectMethods.forEach { m ->
+                runCatching {
+                    m.hookAfter { handleSelectMenu(this) }
+                }.onFailure {
+                    WeLogger.w(TAG, "hook select menu failed: ${m.declaringClass?.name}#${m.name}", it)
+                }
+            }
+            WeLogger.i(TAG, "朋友圈菜单点击入口已挂 ${selectMethods.size} 个")
         }
 
         hookOptionalImproveSelect(methodImproveOnItemSelectedRegister2, "register2")
