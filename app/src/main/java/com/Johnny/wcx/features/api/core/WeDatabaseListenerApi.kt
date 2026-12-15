@@ -333,7 +333,7 @@ object WeDatabaseListenerApi : ApiFeature() {
     }
 
     /** 两个 rawQuery 入口共用的改写逻辑：SQL 改写是幂等的，双入口重复命中无害。 */
-    private fun dispatchQuery(args: Array<out Any?>) {
+    private fun dispatchQuery(args: Array<Any?>) {
         try {
             if (queryListeners.isEmpty()) return
 
