@@ -811,13 +811,14 @@ class MainActivity : ComponentActivity() {
                         } else null
                     } else null
                 }
+                .distinct()
                 .sortedWith(compareBy(
                     { it.split(".").getOrNull(0)?.toIntOrNull() ?: 0 },
                     { it.split(".").getOrNull(1)?.toIntOrNull() ?: 0 },
                     { it.split(".").getOrNull(2)?.toIntOrNull() ?: 0 }
                 ))
             if (versions.isNotEmpty()) {
-                "版本识别已加入 8.0.79（versionCode 3200）；功能兼容性尚未逐项验证"
+                "版本识别已覆盖 ${versions.first()} ~ ${versions.last()}（共 ${versions.size} 个版本）"
             } else {
                 "版本适配信息不可用；请以实际功能测试结果为准"
             }

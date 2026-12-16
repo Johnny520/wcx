@@ -1,7 +1,10 @@
 package com.Johnny.wcx.constants
 
 object WeChatVersions {
-    // Read from the supplied 微信 8.0.79 APK manifest (package com.tencent.mm).
+    // Read from the official 微信 APK manifest (package com.tencent.mm).
+    // 8.0.81 = 3240 / 8.0.80 = 3220（官网 arm64 安装包实测）。
+    const val MM_8_0_81 = 3240
+    const val MM_8_0_80 = 3220
     const val MM_8_0_79 = 3200
     const val MM_8_0_76 = 3180
     const val MM_8_0_72 = 3100
