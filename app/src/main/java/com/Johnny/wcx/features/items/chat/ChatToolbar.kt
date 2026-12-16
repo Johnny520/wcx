@@ -1206,8 +1206,9 @@ private fun <T> ReorderableList(
     LaunchedEffect(draggingKey, autoScrollDir) {
         if (draggingKey == null || autoScrollDir == 0) return@LaunchedEffect
         while (true) {
-            val moved = listState.scrollBy(autoScrollDir * 24f)
-            if (!moved) break
+            // scrollBy 返回本次实际消费的像素（Float），滚不动时为 0
+            val consumed = listState.scrollBy(autoScrollDir * 24f)
+            if (consumed == 0f) break
             delay(16L)
         }
     }
