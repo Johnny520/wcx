@@ -14,13 +14,18 @@ import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.android.showToastSuspend
 import com.Johnny.wcx.utils.formatBytesSize
 import com.Johnny.wcx.utils.fs.KnownPaths
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigInteger
+import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
@@ -53,7 +58,7 @@ object DownloadMedia : SwitchFeature(),
             ) { _, mediaType, mediaList ->
                 if (mediaType == 2) {
                     val imageUrls = mediaList.map { json ->
-                        "url" + "url_token"
+                        json.optString("url") + json.optString("url_token")
                     }
 
                     copyToClipboard(imageUrls.joinToString("\n"))
@@ -66,8 +71,8 @@ object DownloadMedia : SwitchFeature(),
 
                     val clipItems = mutableListOf<Pair<String, String>>()
 
-                    val duration = json.getInt("videoDuration")
-                    val size = json.getInt("fileSize")
+                    val duration = json.optInt("videoDuration")
+                    val size = json.optInt("fileSize")
                     val displayDuration = "%02d:%02d:%02d".format(
                         Locale.CHINA,
                         duration / 3600, duration % 3600 / 60, duration % 60
@@ -78,13 +83,13 @@ object DownloadMedia : SwitchFeature(),
 
                     val cdnInfo = json.optJSONObject("media_cdn_info")
                     if (cdnInfo == null || !cdnInfo.has("pcdn_url")) {
-                        val url = "url"
-                        val urlToken = "url_token"
-                        val decodeKey = "decodeKey"
-                        clipItems += "密链" to url + urlToken
+                        val url = json.optString("url")
+                        val urlToken = json.optString("url_token")
+                        val decodeKey = json.optString("decodeKey").ifBlank { json.optString("decode_key") }
+                        clipItems += "密链" to joinUrlParts(url, urlToken)
                         clipItems += "密钥" to decodeKey
                     } else {
-                        clipItems += "链接" to "pcdn_url"
+                        clipItems += "链接" to cdnInfo.optString("pcdn_url")
                     }
 
                     copyToClipboard(clipItems.joinToString("\n") { pair -> "${pair.first}: ${pair.second}" })
@@ -102,7 +107,7 @@ object DownloadMedia : SwitchFeature(),
             ) { _, mediaType, mediaList ->
                 if (mediaType == 2) {
                     val imageUrls = mediaList.map { json ->
-                        "url" + "url_token"
+                        json.optString("url") + json.optString("url_token")
                     }
 
                     CoroutineScope(Dispatchers.IO).launch {
@@ -113,20 +118,24 @@ object DownloadMedia : SwitchFeature(),
                 }
 
                 if (mediaType == 4) {
+                    if (mediaList.isEmpty()) {
+                        showToast("未找到视频信息")
+                        return@MenuItem
+                    }
                     val json = mediaList[0]
 
                     val cdnInfo = json.optJSONObject("media_cdn_info")
 
                     if (cdnInfo == null || !cdnInfo.has("pcdn_url")) {
-                        val url = "url"
-                        val urlToken = "url_token"
-                        val decodeKey = "decodeKey"
+                        val url = json.optString("url")
+                        val urlToken = json.optString("url_token")
+                        val decodeKey = json.optString("decodeKey").ifBlank { json.optString("decode_key") }
 
                         CoroutineScope(Dispatchers.IO).launch {
-                            downloadAndDecryptVideo(decodeKey, url, urlToken)
+                            downloadAndDecryptVideo(decodeKey, url, urlToken, json)
                         }
                     } else {
-                        val pcdnUrl = "pcdn_url"
+                        val pcdnUrl = cdnInfo.optString("pcdn_url")
 
                         CoroutineScope(Dispatchers.IO).launch {
                             downloadPcdnVideo(pcdnUrl)
@@ -161,7 +170,8 @@ object DownloadMedia : SwitchFeature(),
     private suspend fun downloadAndDecryptVideo(
         decodeKey: String,
         url: String,
-        urlToken: String
+        urlToken: String,
+        json: JSONObject? = null
     ) = withContext(Dispatchers.IO) {
         showToastSuspend("正在下载视频...")
 
@@ -170,16 +180,21 @@ object DownloadMedia : SwitchFeature(),
         val tempFilePath = baseDir / "${fileName}.tmp"
         val finalFilePath = baseDir / fileName
 
-        val fullUrl = preferCompatibleVideoFormat(url + urlToken)
+        val fullUrl = if (json != null) resolveBestVideoUrl(url, urlToken, json)
+        else preferCompatibleVideoFormat(joinUrlParts(url, urlToken))
 
         runCatching {
             downloadFile(fullUrl, tempFilePath)
 
-            showToastSuspend("正在解密视频...")
-            val key = BigInteger(decodeKey)
-            decryptFile(tempFilePath, finalFilePath, key)
-
-            tempFilePath.deleteIfExists()
+            if (decodeKey.isNotBlank()) {
+                showToastSuspend("正在解密视频...")
+                val key = BigInteger(decodeKey)
+                decryptFile(tempFilePath, finalFilePath, key)
+                tempFilePath.deleteIfExists()
+            } else {
+                // 没有 decodeKey 说明该视频未加密，直接改名落盘
+                Files.move(tempFilePath, finalFilePath, StandardCopyOption.REPLACE_EXISTING)
+            }
         }.onFailure {
             WeLogger.e(TAG, "failed to download video", it)
             showToastSuspend("视频下载失败!")
@@ -205,9 +220,130 @@ object DownloadMedia : SwitchFeature(),
     }
 
     private suspend fun downloadFile(url: String, targetPath: Path) = withContext(Dispatchers.IO) {
-        URL(url).openStream().use { input ->
-            targetPath.outputStream().use { input.copyTo(it) }
+        var lastError: Throwable? = null
+        for (attempt in 1..2) {
+            try {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Mobile MicroMessenger"
+                    )
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) error("HTTP $code")
+                    conn.inputStream.use { input ->
+                        targetPath.outputStream().use { output -> input.copyTo(output) }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                return@withContext
+            } catch (t: Throwable) {
+                lastError = t
+                WeLogger.w(TAG, "下载失败（第 $attempt 次）: ${t.message}")
+                if (attempt < 2) Thread.sleep(800)
+            }
         }
+        throw lastError ?: IllegalStateException("下载失败")
+    }
+
+    // ── 视频 URL 选择（借鉴 wx_channel 的选流策略） ──────────────────────────────
+
+    /**
+     * 视频号直链的 url_token 可能是「?token=xxx」整段 query，也可能带 %26/%3d 编码。
+     * 直接字符串相加在部分版本上会拼出坏链接（wx_channel 的 join_video_url_parts 同款处理）。
+     */
+    private fun joinUrlParts(baseUrl: String, urlToken: String): String {
+        val base = baseUrl.trim()
+        val tokenRaw = urlToken.trim()
+        if (base.isEmpty()) return tokenRaw
+        if (tokenRaw.isEmpty()) return base
+        if (tokenRaw.startsWith("http://", true) || tokenRaw.startsWith("https://", true)) return tokenRaw
+        var token = tokenRaw
+        if (Regex("%(26|3d|3f)", RegexOption.IGNORE_CASE).containsMatchIn(token)) {
+            token = token
+                .replace("%26", "&", ignoreCase = true)
+                .replace("%3d", "=", ignoreCase = true)
+                .replace("%3f", "?", ignoreCase = true)
+        }
+        if (token.startsWith("http://", true) || token.startsWith("https://", true)) return token
+        var b = base
+        var fragment = ""
+        val hash = b.indexOf('#')
+        if (hash >= 0) {
+            fragment = b.substring(hash)
+            b = b.substring(0, hash)
+        }
+        val query = token.trimStart('?', '&')
+        if (query.isEmpty()) return b + fragment
+        val separator = when {
+            !b.contains('?') -> "?"
+            b.endsWith("?") || b.endsWith("&") -> ""
+            else -> "&"
+        }
+        return b + separator + query + fragment
+    }
+
+    /** 去掉历史遗留的 X-snsvideoflag=original 标记（wx_channel 同款）。 */
+    private fun stripLegacyFlag(url: String): String = runCatching {
+        url.replace(Regex("([?&])X-snsvideoflag=[^&#]*&?")) { it.groupValues[1] }
+            .replace("?&", "?")
+            .replace("&&", "&")
+            .trimEnd('?', '&')
+    }.getOrDefault(url)
+
+    /** 在 URL 上设置 X-snsvideoflag（指向 spec.fileFormat 的清晰度档位）。 */
+    private fun withSpecFlag(url: String, format: String): String = runCatching {
+        val cleaned = stripLegacyFlag(url)
+        val separator = if (cleaned.contains('?')) "&" else "?"
+        cleaned + separator + "X-snsvideoflag=" + URLEncoder.encode(format, "UTF-8")
+    }.getOrDefault(url)
+
+    /**
+     * 从 spec 数组里挑最高码率的一档（H.266/VVC 多数播放器不支持，强行降权）。
+     * wx_channel 的 __wx_channels_get_best_available_spec__ 同款逻辑。
+     */
+    private fun pickBestSpecFormat(json: JSONObject): String? {
+        val specs = json.optJSONArray("spec") ?: return null
+        var best: String? = null
+        var bestScore = Long.MIN_VALUE
+        for (i in 0 until specs.length()) {
+            val spec = specs.optJSONObject(i) ?: continue
+            val format = spec.optString("fileFormat").ifBlank { spec.optString("file_format") }
+            if (format.isBlank()) continue
+            val coding = spec.optString("codingFormat")
+                .ifBlank { spec.optString("coding_format") }
+                .lowercase()
+            var bitrate = spec.optLong("videoBitrate") + spec.optLong("audioBitrate")
+            if (bitrate <= 0) bitrate = spec.optLong("bitRate")
+            val codecPenalty = if (coding == "h266" || coding == "vvc") -1_000_000_000L else 0L
+            val score = bitrate + codecPenalty
+            if (score > bestScore) {
+                bestScore = score
+                best = format
+            }
+        }
+        return best
+    }
+
+    /**
+     * 归一化视频下载直链：
+     * 1) url + url_token 按 query 规则拼接；
+     * 2) spec 列表存在时，挑最高画质（非 H.266）并加 X-snsvideoflag=<fileFormat>；
+     * 3) 否则走旧逻辑：basedata 里 H.266 请求参数降级为 H.265（兼容多数播放器）。
+     */
+    private fun resolveBestVideoUrl(url: String, urlToken: String, json: JSONObject): String {
+        val joined = stripLegacyFlag(joinUrlParts(url, urlToken))
+        val bestFormat = pickBestSpecFormat(json)
+        if (bestFormat != null) {
+            WeLogger.i(TAG, "选择最高画质档位: $bestFormat")
+            return withSpecFlag(joined, bestFormat)
+        }
+        return preferCompatibleVideoFormat(joined)
     }
 
     private fun decryptFile(originalPath: Path, newPath: Path, bigIntDecodeKey: BigInteger) {
