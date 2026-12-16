@@ -89,7 +89,14 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
         }
     }
 
+    /** 自检回执：开着但没生效时的原因（null = 没问题或还没进过聊天页）。 */
+    @Volatile
+    private var healthIssue: String? = null
+
+    override fun runtimeIssue(): String? = if (isEnabled) healthIssue else null
+
     override fun onEnable() {
+        healthIssue = null
         val reflekt = ChatFooter::class.reflekt()
 
         // Outline + elevation can be set immediately after construction (no LayoutParams needed).
@@ -114,7 +121,10 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
                     )
                 }
             }
-        }.onFailure { com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 ChatFooter 构造器失败", it) }
+        }.onFailure {
+            com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 ChatFooter 构造器失败", it)
+            healthIssue = "挂 ChatFooter 构造器失败：${it.message}"
+        }
 
         // Side margins must wait until onAttachedToWindow: LayoutParams is set by the parent
         // ViewGroup (ChattingScrollLayout) when it calls addView(), which happens after the
@@ -152,6 +162,12 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
                 (thisObject as? ChatFooter)?.let { unwatchBottomGap(it) }
             }
         }.onFailure { com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 onDetachedFromWindow 失败", it) }
+
+        WeLogger.i(
+            TAG,
+            "悬浮输入框 hooks 已挂载：ctor=${ChatFooter::class.java.declaredConstructors.size} " +
+                "style=$styleIndex corner=${cornerRadiusDp}dp side=${sideMarginDp}dp gap=${bottomGapDp}dp"
+        )
     }
 
     /**
@@ -241,10 +257,23 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
     /** footer → 上一次应用的 (样式*1000+圆角)，避免每帧都新建 GradientDrawable。 */
     private val appliedStyle = java.util.WeakHashMap<ChatFooter, Int>()
 
+    /** footer → 我们最后写给 footer.background 的 drawable（宿主重置背景时据此重新套用）。 */
+    private val appliedBackground =
+        java.util.WeakHashMap<ChatFooter, android.graphics.drawable.Drawable?>()
+
     private fun styleKey(): Int = styleIndex * 1000 + cornerRadiusDp
 
     private fun ensureBackgroundStyle(footer: ChatFooter) {
-        if (appliedStyle[footer] == styleKey()) return
+        if (styleIndex == STYLE_FOLLOW_SYSTEM) {
+            appliedStyle[footer] = styleKey()
+            return
+        }
+        // 8.0.81：微信会在布局/主题刷新时自己重设 ChatFooter.background，
+        // 只比较 styleKey 会以为「还是我们设的」而不补回 —— 三种样式看起来全都一样（等于没换）。
+        // 每帧额外确认 footer.background 还是我们上次写进去的那个 drawable，被冲掉就重设。
+        val sameStyle = appliedStyle[footer] == styleKey()
+        val stillOurs = footer.background === appliedBackground[footer]
+        if (sameStyle && stillOurs) return
         applyBackgroundStyle(footer)
     }
 
@@ -279,12 +308,14 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
                     stroke = 0x4DFFFFFF
                 }
             }
-            footer.background = GradientDrawable().apply {
+            val bg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cornerRadiusDp * density
                 setColor(fill)
                 setStroke(density.toInt().coerceAtLeast(1), stroke)
             }
+            footer.background = bg
+            appliedBackground[footer] = bg
             WeLogger.d(TAG, "applied background style=$styleIndex night=$night")
         }.onFailure { WeLogger.w(TAG, "applyBackgroundStyle failed", it) }
     }
