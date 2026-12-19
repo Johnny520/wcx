@@ -7,6 +7,7 @@ import com.Johnny.wcx.dexkit.dsl.DexMethodDelegate
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
+import com.Johnny.wcx.utils.TargetProcesses
 import com.Johnny.wcx.utils.WeLogger
 import org.json.JSONObject
 
@@ -14,6 +15,10 @@ import org.json.JSONObject
 object RemoveSplashAds : SwitchFeature(), IResolveDex {
 
     private const val TAG = "RemoveSplashAds"
+
+    // 小程序运行在 :appbrand* 进程，广告 hook 必须在该进程也加载（原来只在主进程装，永远打不中）
+    override val shouldLoadInCurrentProcess
+        get() = TargetProcesses.isInMain || TargetProcesses.currentType == TargetProcesses.PROC_APPBRAND
 
     private val methodIsAdContact by dexMethod(allowFailure = true) {
         matcher {
