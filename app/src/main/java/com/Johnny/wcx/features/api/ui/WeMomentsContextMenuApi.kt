@@ -204,8 +204,11 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             }
         WeLogger.i(TAG, "朋友圈长按菜单已挂 ${allCreateMethods.size} 个创建入口")
 
+        // candidates 只在本次进程跑过 DexKit find() 后才有值；正常重启走 Dex 缓存时为空，
+        // 必须回退到 delegate.method，否则菜单项点击处理不会装上（一键转发/删除等点了没反应）。
         val selectMethods = runCatching { methodOnItemSelected.candidateMethods() }
             .getOrDefault(emptyList())
+            .ifEmpty { runCatching { listOf(methodOnItemSelected.method) }.getOrDefault(emptyList()) }
         if (selectMethods.isEmpty()) {
             WeLogger.w(TAG, "朋友圈菜单点击入口未定位，长按菜单项点击不会生效")
         } else {

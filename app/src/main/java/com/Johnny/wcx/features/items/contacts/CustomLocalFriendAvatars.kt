@@ -317,7 +317,12 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
 
             // allowMultiple 的委托（如 methodFeatureAvatarSimple1）会把同签名的方法全部返回，
             // 统一遍历候选逐个 hook，避免只挂上第一个导致部分入口漏改头像。
-            val targets = delegate.candidateMethods()
+            // 注意：candidateMethods() 只读 DexMethodDelegate.candidates，而它只在本次进程
+            // 跑过 DexKit find() 后才有值；正常重启走 Dex 缓存（loadDescriptor 只恢复
+            // descriptor），candidates 为空 → 必须回退到 delegate.method（按 descriptor 反射
+            // 得到）。否则 5 个头像入口每次重启后全部被跳过，本地自定义头像整体失效。
+            val targets = runCatching { delegate.candidateMethods() }.getOrDefault(emptyList())
+                .ifEmpty { runCatching { listOf(delegate.method) }.getOrDefault(emptyList()) }
             if (targets.isEmpty()) {
                 WeLogger.w(TAG, "skipping hook $name: no candidate method resolved")
                 continue
@@ -402,6 +407,9 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         avatarMapCache = null
         clearBitmapCaches()
         boundAvatarViews.clear()
+        // disable() 会 unhookAll() 摘掉全部头像 hook，所以这里要清掉已安装记录，
+        // 否则再次开启时 ensureAvatarHooks 会以为已装过而跳过，头像不再生效。
+        installedAvatarHooks.clear()
         WeLogger.i(TAG, "CustomLocalFriendAvatars disabled, caches cleared")
     }
 
