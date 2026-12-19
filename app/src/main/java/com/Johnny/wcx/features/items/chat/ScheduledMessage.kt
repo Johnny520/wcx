@@ -13,14 +13,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -30,17 +42,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.Johnny.wcx.activity.TransparentActivity
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeMessageApi
+import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.HostInfo
@@ -48,7 +69,9 @@ import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
+import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.utils.RequestFullScreenDialog
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
@@ -58,6 +81,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -433,9 +457,17 @@ object ScheduledMessage : ClickableFeature() {
         schedules = schedules.filter { it.id != schedule.id }
     }
 
+    /** 任务列表的行内摘要：按类型聚合成「图片×45」「文本+图片×2」，不再逐个拼「图片+图片+…」。 */
     private fun segmentsSummary(segments: List<MessageSegment>): String {
         if (segments.isEmpty()) return ""
-        val typesStr = segments.joinToString("+") { it.type.description }
+        val counts = LinkedHashMap<String, Int>()
+        segments.forEach { seg ->
+            val key = seg.type.description
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        val typesStr = counts.entries.joinToString("+") { (key, count) ->
+            if (count > 1) "${key}×$count" else key
+        }
         return "${segments.size}段消息: $typesStr"
     }
 
@@ -531,50 +563,70 @@ object ScheduledMessage : ClickableFeature() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
+            // 弹窗内部还有子面板（选联系人/选消息段类型/图片管理/图片预览）：
+            // 统一扩成整屏，子面板用带遮罩的覆盖层渲染，才能阻断对下层卡片的点击，
+            // 避免之前几层 AlertDialogContent 直接叠在同一个 Box 里「融成一块」。
+            RequestFullScreenDialog()
+
             var showAddDialog by remember { mutableStateOf(false) }
             var showEditDialog by remember { mutableStateOf(false) }
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
+            var scheduleList by remember { mutableStateOf(runCatching { schedules }.getOrDefault(emptyList())) }
 
             if (showAddDialog) {
                 ScheduleEditorDialog(
                     onDismiss = { showAddDialog = false },
                     onSave = { schedule ->
                         addSchedule(schedule)
+                        scheduleList = runCatching { schedules }.getOrDefault(scheduleList)
                         showToast("定时任务已添加")
                         showAddDialog = false
                     }
                 )
             } else if (showEditDialog && editingSchedule != null) {
+                val editing = editingSchedule!!
                 ScheduleEditorDialog(
-                    onDismiss = { showEditDialog = false },
+                    onDismiss = {
+                        showEditDialog = false
+                        editingSchedule = null
+                    },
                     onSave = { schedule ->
                         updateSchedule(schedule)
                         // 编辑后重新计算并设置闹钟（时间可能已变更）
                         if (schedule.enabled) scheduleAlarm(schedule)
+                        scheduleList = runCatching { schedules }.getOrDefault(scheduleList)
                         showToast("定时任务已更新")
                         showEditDialog = false
+                        editingSchedule = null
                     },
-                    existing = editingSchedule!!
+                    onDelete = {
+                        deleteSchedule(editing)
+                        scheduleList = runCatching { schedules }.getOrDefault(scheduleList)
+                        showToast("定时任务已删除")
+                        showEditDialog = false
+                        editingSchedule = null
+                    },
+                    existing = editing
                 )
             } else {
                 AlertDialogContent(
                     title = { Text("定时发送消息") },
                     text = {
                         DefaultColumn(scrollable = true) {
-                            if (schedules.isEmpty()) {
+                            if (scheduleList.isEmpty()) {
                                 Text(
                                     "还没有定时任务，点击下方按钮添加",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 16.dp)
                                 )
                             } else {
-                                schedules.forEach { schedule ->
+                                scheduleList.forEach { schedule ->
                                     ListItem(
                                         modifier = Modifier.clickable {
                                             editingSchedule = schedule
                                             showEditDialog = true
                                         },
-                                        headlineContent = { Text(schedule.talkerName) },
+                                        headlineContent = { Text(schedule.talkerName.ifBlank { schedule.talker }) },
                                         supportingContent = {
                                             val summary = if (schedule.segments.isNotEmpty()) {
                                                 segmentsSummary(schedule.segments)
@@ -590,13 +642,17 @@ object ScheduledMessage : ClickableFeature() {
                                             Switch(
                                                 checked = schedule.enabled,
                                                 onCheckedChange = { enabled ->
-                                                    schedule.enabled = enabled
-                                                    if (enabled) {
-                                                        scheduleAlarm(schedule)
-                                                    } else {
-                                                        cancelAlarm(schedule)
+                                                    val updated = schedule.copy(enabled = enabled)
+                                                    // 先更新 Compose 状态让开关立刻响应，再落库/处理闹钟
+                                                    scheduleList = scheduleList.map {
+                                                        if (it.id == updated.id) updated else it
                                                     }
-                                                    updateSchedule(schedule)
+                                                    if (enabled) {
+                                                        scheduleAlarm(updated)
+                                                    } else {
+                                                        cancelAlarm(updated)
+                                                    }
+                                                    updateSchedule(updated)
                                                 }
                                             )
                                         }
@@ -619,12 +675,26 @@ object ScheduledMessage : ClickableFeature() {
     private fun ScheduleEditorDialog(
         onDismiss: () -> Unit,
         onSave: (ScheduleConfig) -> Unit,
+        onDelete: (() -> Unit)? = null,
         existing: ScheduleConfig? = null
     ) {
         val isEditing = existing != null
-        val contacts = remember {
-            WeDatabaseApi.getFriends().map { it.wxId to it.nickname } +
-                    WeDatabaseApi.getGroups().map { it.wxId to it.displayName }
+
+        // 联系人（含备注）在 IO 线程加载，避免打开编辑弹窗时在主线程查数据库造成卡顿
+        var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
+        var contactsLoaded by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            val loaded: List<IWeContact> = withContext(Dispatchers.IO) {
+                runCatching {
+                    val friends: List<IWeContact> = WeDatabaseApi.getFriends()
+                    val groups: List<IWeContact> = WeDatabaseApi.getGroups()
+                    friends + groups
+                }.onFailure {
+                    WeLogger.e(TAG, "failed to load contacts for schedule editor", it)
+                }.getOrDefault(emptyList())
+            }
+            contacts = loaded
+            contactsLoaded = true
         }
 
         var selectedTalker by remember { mutableStateOf(existing?.talker ?: "") }
@@ -657,27 +727,73 @@ object ScheduledMessage : ClickableFeature() {
         var repeatDaily by remember { mutableStateOf(existing?.repeatDaily ?: true) }
         var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
         var showTalkerSelector by remember { mutableStateOf(false) }
-        var talkerSearchQuery by remember { mutableStateOf("") }
         var showSegmentTypeDialog by remember { mutableStateOf(false) }
         var pendingSegmentType by remember { mutableStateOf<MessageType?>(null) }
         var showSegmentEditDialog by remember { mutableStateOf(false) }
+        var showImageManager by remember { mutableStateOf(false) }
+        var previewImageIndex by remember { mutableStateOf<Int?>(null) }
+        var showDeleteConfirm by remember { mutableStateOf(false) }
 
         var tempContent by remember { mutableStateOf("") }
         var tempFilePath by remember { mutableStateOf("") }
         var tempDuration by remember { mutableStateOf("0") }
 
+        // 已有任务保存的可能是旧昵称：联系人加载完成后刷新为最新显示名（含备注）
+        LaunchedEffect(contacts, selectedTalker) {
+            if (selectedTalker.isNotBlank() && contacts.isNotEmpty()) {
+                contacts.firstOrNull { it.wxId == selectedTalker }?.let { c ->
+                    if (c.displayName.isNotBlank() && c.displayName != selectedTalkerName) {
+                        selectedTalkerName = c.displayName
+                    }
+                }
+            }
+        }
+
         AlertDialogContent(
             title = { Text(if (isEditing) "编辑定时任务" else "添加定时任务") },
             text = {
                 DefaultColumn(scrollable = true) {
+                    if (isEditing && onDelete != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showDeleteConfirm = true }) {
+                                Text("删除这个任务", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
                     ListItem(
                         modifier = Modifier.clickable { showTalkerSelector = true },
-                        headlineContent = { Text(if (selectedTalkerName.isNotBlank()) selectedTalkerName else "选择发送对象") },
-                        supportingContent = { Text(selectedTalker) }
+                        headlineContent = {
+                            Text(if (selectedTalkerName.isNotBlank()) selectedTalkerName else "选择发送对象")
+                        },
+                        supportingContent = {
+                            Text(selectedTalker.ifBlank { "点击选择好友或群聊（支持按备注搜索）" })
+                        }
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("消息段列表", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    val imageSegments = segments.mapIndexedNotNull { index, segment ->
+                        if (segment.type == MessageType.IMAGE) index to segment else null
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "消息段列表（${segments.size}）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (imageSegments.isNotEmpty()) {
+                            TextButton(onClick = { showImageManager = true }) {
+                                Text("管理图片（${imageSegments.size}）")
+                            }
+                        }
+                    }
 
                     if (segments.isEmpty()) {
                         Text(
@@ -688,6 +804,23 @@ object ScheduledMessage : ClickableFeature() {
                     } else {
                         segments.forEachIndexed { index, segment ->
                             ListItem(
+                                modifier = if (segment.type == MessageType.IMAGE) {
+                                    Modifier.clickable { previewImageIndex = index }
+                                } else {
+                                    Modifier
+                                },
+                                leadingContent = if (segment.type == MessageType.IMAGE) {
+                                    {
+                                        SegmentThumbnail(
+                                            path = segment.filePath,
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 headlineContent = { Text(segment.summary()) },
                                 supportingContent = { Text("第${index + 1}段 - ${segment.type.description}") },
                                 trailingContent = {
@@ -722,6 +855,7 @@ object ScheduledMessage : ClickableFeature() {
                         headlineContent = { Text("启用") },
                         supportingContent = { Text(if (enabled) "任务将在指定时间执行" else "任务不会执行") }
                     )
+
                 }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
@@ -764,6 +898,7 @@ object ScheduledMessage : ClickableFeature() {
                         minute = m,
                         repeatDaily = repeatDaily,
                         enabled = enabled,
+                        oneTimeOnly = !repeatDaily,
                         segments = segments
                     )
 
@@ -773,213 +908,474 @@ object ScheduledMessage : ClickableFeature() {
         )
 
         if (showTalkerSelector) {
-            val filteredContacts = remember(talkerSearchQuery, contacts) {
-                if (talkerSearchQuery.isBlank()) contacts
-                else contacts.filter { (wxId, name) ->
-                    name.contains(talkerSearchQuery, ignoreCase = true) ||
-                            wxId.contains(talkerSearchQuery, ignoreCase = true)
+            ModalScrim(fillHeight = true, onDismiss = { showTalkerSelector = false }) {
+                if (contactsLoaded) {
+                    SingleContactSelector(
+                        title = "选择发送对象",
+                        contacts = contacts,
+                        initialSelectedWxId = selectedTalker.ifBlank { null },
+                        fullScreen = true,
+                        onDismiss = { showTalkerSelector = false },
+                        onConfirm = { wxId ->
+                            selectedTalker = wxId
+                            selectedTalkerName = contacts.firstOrNull { it.wxId == wxId }?.displayName ?: wxId
+                            showTalkerSelector = false
+                        }
+                    )
+                } else {
+                    AlertDialogContent(
+                        title = { Text("选择发送对象") },
+                        text = {
+                            Text(
+                                "正在加载联系人…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        },
+                        dismissButton = { TextButton(onClick = { showTalkerSelector = false }) { Text("取消") } },
+                        confirmButton = {}
+                    )
                 }
             }
-            AlertDialogContent(
-                title = { Text("选择发送对象") },
-                text = {
-                    DefaultColumn {
-                        OutlinedTextField(
-                            value = talkerSearchQuery,
-                            onValueChange = { talkerSearchQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("搜索昵称或微信号") },
-                            singleLine = true
-                        )
-                        if (filteredContacts.isEmpty()) {
+        }
+
+        if (showSegmentTypeDialog) {
+            ModalScrim(onDismiss = { showSegmentTypeDialog = false }) {
+                AlertDialogContent(
+                    title = { Text("选择消息段类型") },
+                    text = {
+                        DefaultColumn {
+                            MessageType.values().forEach { type ->
+                                ListItem(
+                                    modifier = Modifier.clickable {
+                                        pendingSegmentType = type
+                                        tempContent = ""
+                                        tempFilePath = ""
+                                        tempDuration = "0"
+                                        showSegmentTypeDialog = false
+                                        showSegmentEditDialog = true
+                                    },
+                                    headlineContent = { Text(type.description) }
+                                )
+                            }
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { showSegmentTypeDialog = false }) { Text("取消") } },
+                    confirmButton = {}
+                )
+            }
+        }
+
+        val segmentType = pendingSegmentType
+        if (showSegmentEditDialog && segmentType != null) {
+            ModalScrim(onDismiss = {
+                showSegmentEditDialog = false
+                pendingSegmentType = null
+            }) {
+                AlertDialogContent(
+                    title = { Text("添加${segmentType.description}消息段") },
+                    text = {
+                        DefaultColumn {
+                            when (segmentType) {
+                                MessageType.TEXT -> {
+                                    OutlinedTextField(
+                                        value = tempContent,
+                                        onValueChange = { tempContent = it },
+                                        label = { Text("消息内容") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 3
+                                    )
+                                }
+                                MessageType.LINK -> {
+                                    OutlinedTextField(
+                                        value = tempContent,
+                                        onValueChange = { tempContent = it },
+                                        label = { Text("链接URL") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 2
+                                    )
+                                }
+                                MessageType.VOICE -> {
+                                    Button(
+                                        onClick = {
+                                            pickMediaFiles(segmentType) { paths ->
+                                                paths.firstOrNull()?.let { tempFilePath = it }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("选择语音文件") }
+                                    if (tempFilePath.isNotBlank()) {
+                                        Text(
+                                            "已选: ${tempFilePath.substringAfterLast('/')}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = tempDuration,
+                                        onValueChange = { tempDuration = it.filter { c -> c.isDigit() } },
+                                        label = { Text("语音时长（毫秒）") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                MessageType.IMAGE, MessageType.VIDEO -> {
+                                    Text(
+                                        "可一次选择多张${segmentType.description}，选完自动加入消息段列表；" +
+                                            "同一任务的多个消息段会在设定时间按顺序连续发送（可用来一次发多条巡检图）。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = {
+                                            pickMediaFiles(segmentType) { paths ->
+                                                if (paths.isNotEmpty()) {
+                                                    segments = segments + paths.map { path ->
+                                                        MessageSegment(type = segmentType, filePath = path)
+                                                    }
+                                                    runCatching {
+                                                        android.widget.Toast.makeText(
+                                                            HostInfo.application,
+                                                            "已添加 ${paths.size} 个${segmentType.description}消息段",
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                    showSegmentEditDialog = false
+                                                    pendingSegmentType = null
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("选择${segmentType.description}（可多选）") }
+                                }
+                                MessageType.FILE -> {
+                                    Button(
+                                        onClick = {
+                                            pickMediaFiles(segmentType) { paths ->
+                                                paths.firstOrNull()?.let { tempFilePath = it }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("选择文件") }
+                                    if (tempFilePath.isNotBlank()) {
+                                        Text(
+                                            "已选: ${tempFilePath.substringAfterLast('/')}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showSegmentEditDialog = false
+                            pendingSegmentType = null
+                        }) { Text("取消") }
+                    },
+                    confirmButton = {
+                        if (segmentType == MessageType.IMAGE || segmentType == MessageType.VIDEO) {
+                            // 图片 / 视频在选择时已经直接写入 segments，这里只留一个关闭入口，
+                            // 避免再点「添加」加出一个空文件段的脏数据。
+                            TextButton(onClick = {
+                                showSegmentEditDialog = false
+                                pendingSegmentType = null
+                            }) { Text("完成") }
+                        } else {
+                            Button(onClick = {
+                                val newSegment = MessageSegment(
+                                    type = segmentType,
+                                    content = tempContent,
+                                    filePath = tempFilePath,
+                                    duration = tempDuration.toIntOrNull() ?: 0
+                                )
+                                segments = segments + newSegment
+                                showSegmentEditDialog = false
+                                pendingSegmentType = null
+                            }) { Text("添加") }
+                        }
+                    }
+                )
+            }
+        }
+
+        if (showImageManager) {
+            val imageEntries = segments.mapIndexedNotNull { index, segment ->
+                if (segment.type == MessageType.IMAGE) index to segment else null
+            }
+            ModalScrim(onDismiss = { showImageManager = false }) {
+                AlertDialogContent(
+                    title = { Text("图片管理（${imageEntries.size} 张）") },
+                    text = {
+                        if (imageEntries.isEmpty()) {
                             Text(
-                                "无匹配的联系人",
+                                "当前任务没有图片，可在「添加消息段」里选择图片",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 16.dp)
                             )
                         } else {
-                            LazyColumn(
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 400.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                                    .heightIn(max = 360.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(filteredContacts, key = { it.first }) { (wxId, name) ->
-                                    ListItem(
-                                        modifier = Modifier.clickable {
-                                            selectedTalker = wxId
-                                            selectedTalkerName = name
-                                            showTalkerSelector = false
-                                            talkerSearchQuery = ""
-                                        },
-                                        headlineContent = { Text(name) },
-                                        supportingContent = { Text(wxId) },
-                                        trailingContent = { Text(if (selectedTalker == wxId) "✓" else "") }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                dismissButton = { TextButton(onClick = {
-                    showTalkerSelector = false
-                    talkerSearchQuery = ""
-                }) { Text("取消") } },
-                confirmButton = {}
-            )
-        }
-
-        if (showSegmentTypeDialog) {
-            AlertDialogContent(
-                title = { Text("选择消息段类型") },
-                text = {
-                    DefaultColumn {
-                        MessageType.values().forEach { type ->
-                            ListItem(
-                                modifier = Modifier.clickable {
-                                    pendingSegmentType = type
-                                    tempContent = ""
-                                    tempFilePath = ""
-                                    tempDuration = "0"
-                                    showSegmentTypeDialog = false
-                                    showSegmentEditDialog = true
-                                },
-                                headlineContent = { Text(type.description) }
-                            )
-                        }
-                    }
-                },
-                dismissButton = { TextButton(onClick = { showSegmentTypeDialog = false }) { Text("取消") } },
-                confirmButton = {}
-            )
-        }
-
-        if (showSegmentEditDialog && pendingSegmentType != null) {
-            val type = pendingSegmentType!!
-            AlertDialogContent(
-                title = { Text("添加${type.description}消息段") },
-                text = {
-                    DefaultColumn {
-                        when (type) {
-                            MessageType.TEXT -> {
-                                OutlinedTextField(
-                                    value = tempContent,
-                                    onValueChange = { tempContent = it },
-                                    label = { Text("消息内容") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    minLines = 3
-                                )
-                            }
-                            MessageType.LINK -> {
-                                OutlinedTextField(
-                                    value = tempContent,
-                                    onValueChange = { tempContent = it },
-                                    label = { Text("链接URL") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    minLines = 2
-                                )
-                            }
-                            MessageType.VOICE -> {
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            paths.firstOrNull()?.let { tempFilePath = it }
+                                items(imageEntries, key = { it.first }) { (segIndex, seg) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(104.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                previewImageIndex = segIndex
+                                                showImageManager = false
+                                            }
+                                    ) {
+                                        SegmentThumbnail(
+                                            path = seg.filePath,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                .clickable {
+                                                    segments = segments.toMutableList().also {
+                                                        if (segIndex in it.indices) it.removeAt(segIndex)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "×",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择语音文件") }
-                                if (tempFilePath.isNotBlank()) {
-                                    Text(
-                                        "已选: ${tempFilePath.substringAfterLast('/')}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    }
                                 }
-                                OutlinedTextField(
-                                    value = tempDuration,
-                                    onValueChange = { tempDuration = it.filter { c -> c.isDigit() } },
-                                    label = { Text("语音时长（毫秒）") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
-                            MessageType.IMAGE, MessageType.VIDEO -> {
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { showImageManager = false }) { Text("关闭") } },
+                    confirmButton = {}
+                )
+            }
+        }
+
+        val previewIdx = previewImageIndex
+        if (previewIdx != null) {
+            val previewSegment = segments.getOrNull(previewIdx)
+            if (previewSegment == null || previewSegment.type != MessageType.IMAGE) {
+                LaunchedEffect(previewIdx) { previewImageIndex = null }
+            } else {
+                val imageIndices = segments.mapIndexedNotNull { index, segment ->
+                    if (segment.type == MessageType.IMAGE) index else null
+                }
+                val position = imageIndices.indexOf(previewIdx)
+                val previewBitmap = rememberSegmentBitmap(previewSegment.filePath, 1400)
+                ModalScrim(onDismiss = { previewImageIndex = null }) {
+                    AlertDialogContent(
+                        title = { Text("图片预览") },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Text(
-                                    "可一次选择多张${type.description}，选完自动加入消息段列表；" +
-                                        "同一任务的多个消息段会在设定时间按顺序连续发送（可用来一次发多条巡检图）。",
+                                    "第 ${position + 1} / ${imageIndices.size} 张 · ${previewSegment.filePath.substringAfterLast('/').ifBlank { "图片" }}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            if (paths.isNotEmpty()) {
-                                                segments = segments + paths.map { path ->
-                                                    MessageSegment(type = type, filePath = path)
-                                                }
-                                                runCatching {
-                                                    android.widget.Toast.makeText(
-                                                        HostInfo.application,
-                                                        "已添加 ${paths.size} 个${type.description}消息段",
-                                                        android.widget.Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                                showSegmentEditDialog = false
-                                                pendingSegmentType = null
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择${type.description}（可多选）") }
-                            }
-                            MessageType.FILE -> {
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            paths.firstOrNull()?.let { tempFilePath = it }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择文件") }
-                                if (tempFilePath.isNotBlank()) {
-                                    Text(
-                                        "已选: ${tempFilePath.substringAfterLast('/')}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                if (previewBitmap != null) {
+                                    Image(
+                                        bitmap = previewBitmap,
+                                        contentDescription = "图片预览",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 300.dp)
+                                            .clip(RoundedCornerShape(8.dp))
                                     )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(160.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            if (previewSegment.filePath.isBlank()) "未选择图片" else "图片加载失败",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            val prevPos = position - 1
+                                            if (prevPos in imageIndices.indices) previewImageIndex = imageIndices[prevPos]
+                                        },
+                                        enabled = position > 0
+                                    ) { Text("上一张") }
+                                    TextButton(
+                                        onClick = {
+                                            val nextPos = position + 1
+                                            if (nextPos in imageIndices.indices) previewImageIndex = imageIndices[nextPos]
+                                        },
+                                        enabled = position in 0 until imageIndices.size - 1
+                                    ) { Text("下一张") }
                                 }
                             }
+                        },
+                        dismissButton = { TextButton(onClick = { previewImageIndex = null }) { Text("关闭") } },
+                        confirmButton = {
+                            Button(onClick = {
+                                val removedPos = position
+                                segments = segments.toMutableList().also {
+                                    if (previewIdx in it.indices) it.removeAt(previewIdx)
+                                }
+                                val remainingImages = segments.mapIndexedNotNull { index, segment ->
+                                    if (segment.type == MessageType.IMAGE) index else null
+                                }
+                                previewImageIndex = if (remainingImages.isEmpty()) {
+                                    null
+                                } else {
+                                    remainingImages[removedPos.coerceIn(0, remainingImages.size - 1)]
+                                }
+                            }) { Text("删除这张") }
                         }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        showSegmentEditDialog = false
-                        pendingSegmentType = null
-                    }) { Text("取消") }
-                },
-                confirmButton = {
-                    if (type == MessageType.IMAGE || type == MessageType.VIDEO) {
-                        // 图片 / 视频在选择时已经直接写入 segments，这里只留一个关闭入口，
-                        // 避免再点「添加」加出一个空文件段的脏数据。
-                        TextButton(onClick = {
-                            showSegmentEditDialog = false
-                            pendingSegmentType = null
-                        }) { Text("完成") }
-                    } else {
-                        Button(onClick = {
-                            val newSegment = MessageSegment(
-                                type = type,
-                                content = tempContent,
-                                filePath = tempFilePath,
-                                duration = tempDuration.toIntOrNull() ?: 0
-                            )
-                            segments = segments + newSegment
-                            showSegmentEditDialog = false
-                            pendingSegmentType = null
-                        }) { Text("添加") }
-                    }
+                    )
                 }
+            }
+        }
+
+        if (showDeleteConfirm && onDelete != null) {
+            ModalScrim(onDismiss = { showDeleteConfirm = false }) {
+                AlertDialogContent(
+                    title = { Text("删除定时任务") },
+                    text = {
+                        Text(
+                            "确定删除「${selectedTalkerName.ifBlank { selectedTalker }.ifBlank { "该任务" }}」的定时任务吗？",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") } },
+                    confirmButton = {
+                        Button(onClick = {
+                            showDeleteConfirm = false
+                            onDelete?.invoke()
+                        }) { Text("删除") }
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * 覆盖层：铺满当前弹窗的暗色遮罩 + 居中内容卡片。
+     *
+     * 之前子面板和主面板都直接平铺在 showComposeDialog 的 Box 里，两个 AlertDialogContent 叠在一起、
+     * 还能点到下层控件（编辑任务时点时间选择器/旧页面有反应），这里用一个铺满屏幕的遮罩把下层
+     * 点击全部吃掉，同时让子面板作为独立的一层居中显示。
+     */
+    @Composable
+    private fun ModalScrim(
+        fillHeight: Boolean = false,
+        onDismiss: (() -> Unit)? = null,
+        content: @Composable () -> Unit
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onDismiss?.invoke() }
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = (if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                content()
+            }
+        }
+    }
+
+    @Composable
+    private fun SegmentThumbnail(path: String, modifier: Modifier = Modifier) {
+        val bitmap = rememberSegmentBitmap(path, 192)
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "图片",
+                contentScale = ContentScale.Crop,
+                modifier = modifier
             )
+        } else {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "图片",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun rememberSegmentBitmap(path: String, maxSize: Int): ImageBitmap? {
+        val bitmap by produceState<ImageBitmap?>(initialValue = null, path, maxSize) {
+            value = withContext(Dispatchers.IO) {
+                loadDownsampledBitmap(path, maxSize)?.asImageBitmap()
+            }
+        }
+        return bitmap
+    }
+
+    private val scheduleThumbCache = ConcurrentHashMap<String, android.graphics.Bitmap>()
+
+    private fun loadDownsampledBitmap(path: String, maxSize: Int): android.graphics.Bitmap? {
+        if (path.isBlank()) return null
+        val cacheKey = "$path#$maxSize"
+        scheduleThumbCache[cacheKey]?.let { return it }
+        return try {
+            val file = java.io.File(path)
+            if (!file.isFile || file.length() <= 0L) return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > maxSize * 2 || bounds.outHeight / sample > maxSize * 2) {
+                sample *= 2
+            }
+            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = android.graphics.BitmapFactory.decodeFile(path, options) ?: return null
+            if (scheduleThumbCache.size < 240) scheduleThumbCache[cacheKey] = bitmap
+            bitmap
+        } catch (e: Throwable) {
+            WeLogger.w(TAG, "load thumbnail failed: $path", e)
+            null
         }
     }
 

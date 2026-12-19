@@ -176,6 +176,8 @@ internal fun AutomationContactSettingsSelector(
     val filteredContacts = remember(searchQuery, contacts, collator) {
         contacts.filter {
             it.displayName.contains(searchQuery, ignoreCase = true) ||
+                    it.nickname.contains(searchQuery, ignoreCase = true) ||
+                    it.remarkName.contains(searchQuery, ignoreCase = true) ||
                     it.wxId.contains(searchQuery, ignoreCase = true)
         }.sortedWith(
             compareBy<IWeContact> { it.displayName.isBlank() }

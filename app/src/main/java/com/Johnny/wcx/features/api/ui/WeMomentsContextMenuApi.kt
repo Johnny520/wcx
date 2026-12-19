@@ -100,7 +100,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
      * `com.tencent.mm.plugin.sns.ui.listener.c.onMMMenuItemSelected`）。
      */
     private val methodOnItemSelected by dexMethod(allowMultiple = true, allowFailure = true) {
-        searchPackages("com.tencent.mm.plugin.sns.ui.listener")
+        // 不再限制包名：8.0.81 起 listener 部分类会被 R8 移入合并包，靠「方法名 + 签名 + 唯一日志串」定位即可。
         matcher {
             name = "onMMMenuItemSelected"
             paramCount(2)
@@ -206,9 +206,15 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
 
         // candidates 只在本次进程跑过 DexKit find() 后才有值；正常重启走 Dex 缓存时为空，
         // 必须回退到 delegate.method，否则菜单项点击处理不会装上（一键转发/删除等点了没反应）。
-        val selectMethods = runCatching { methodOnItemSelected.candidateMethods() }
-            .getOrDefault(emptyList())
-            .ifEmpty { runCatching { listOf(methodOnItemSelected.method) }.getOrDefault(emptyList()) }
+        val selectMethods = buildList {
+            addAll(runCatching { methodOnItemSelected.candidateMethods() }.getOrDefault(emptyList()))
+            if (isEmpty()) {
+                addAll(runCatching { listOf(methodOnItemSelected.method) }.getOrDefault(emptyList()))
+            }
+            // 反射兜底：DexKit 还在后台解析 / 走缓存时 descriptor 尚未就绪时，按 8.0.81 实测的
+            // 入口类名直接挂上 listener.c.onMMMenuItemSelected，避免「长按菜单点了转发没反应」。
+            addAll(runCatching { findSelectMenuEntriesByReflection() }.getOrDefault(emptyList()))
+        }.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
         if (selectMethods.isEmpty()) {
             WeLogger.w(TAG, "朋友圈菜单点击入口未定位，长按菜单项点击不会生效")
         } else {
@@ -251,6 +257,30 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
                         // 8.0.80 的 h1 是接口：声明的 a(...) 是抽象方法，
                         // XposedBridge 对它直接抛 "Cannot hook abstract methods"。
                         // 只取类里真正实现了的 create 入口。
+                        !Modifier.isAbstract(m.modifiers) &&
+                        !Modifier.isNative(m.modifiers)
+                }
+            }.getOrDefault(emptyList())
+        }.distinctBy { "${it.declaringClass?.name}#${it.name}${it.parameterTypes.contentToString()}" }
+    }
+
+    /**
+     * 反射兜底：朋友圈长按菜单点击分发入口。
+     * 8.0.80 / 8.0.81 实测为 com.tencent.mm.plugin.sns.ui.listener.c#onMMMenuItemSelected(MenuItem,int)。
+     * 8.0.81 的 Improve 信息流仍会由 gp4/e、f、j、t0 等点击类转调到这里，所以只要挂上这一个入口，
+     * 常规信息流与 Improve 信息流的长按菜单项（转发 / 一键转发等）点击都能处理。
+     */
+    private fun findSelectMenuEntriesByReflection(): List<Method> {
+        val classes = listOf(
+            "com.tencent.mm.plugin.sns.ui.listener.c",
+        )
+        return classes.flatMap { name ->
+            runCatching {
+                Class.forName(name, false, ClassLoaders.HOST).declaredMethods.filter { m ->
+                    m.name == "onMMMenuItemSelected" &&
+                        m.parameterTypes.size == 2 &&
+                        m.parameterTypes[0].name == "android.view.MenuItem" &&
+                        m.parameterTypes[1] == Int::class.javaPrimitiveType &&
                         !Modifier.isAbstract(m.modifiers) &&
                         !Modifier.isNative(m.modifiers)
                 }
@@ -303,11 +333,19 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
                 if (!item.shouldShow(resolved, item.id)) continue
                 // 幂等：主页与 Improve 两套 create 都挂上了，同一次长按不要重复插入
                 if (runCatching { menu.findItem(item.id) != null }.getOrDefault(false)) continue
-                menu.reflekt()
-                    .firstMethod {
-                        parameters(Int::class, CharSequence::class, Drawable::class)
-                    }
-                    .invoke(item.id, item.text, item.drawable)
+                // 优先走标准 Menu API 添加，避免依赖微信菜单实现的内部方法签名；
+                // 失败再退回旧反射写法。
+                runCatching {
+                    val added = menu.add(0, item.id, 0, item.text)
+                    added.setIcon(item.drawable)
+                }.onFailure { err ->
+                    WeLogger.w(TAG, "menu.add failed, fallback to reflection: ${err.message}")
+                    menu.reflekt()
+                        .firstMethod {
+                            parameters(Int::class, CharSequence::class, Drawable::class)
+                        }
+                        .invoke(item.id, item.text, item.drawable)
+                }
             } catch (e: Throwable) {
                 WeLogger.e(TAG, "shouldShow/add callback failed", e)
             }
@@ -344,33 +382,57 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             arg?.javaClass?.simpleName ?: "null"
         }
 
+    private val selectHandling = ThreadLocal<Boolean>()
+
+    @Volatile
+    private var lastHandledItemHash = 0
+
+    @Volatile
+    private var lastHandledAtMs = 0L
+
     private fun handleSelectMenu(param: XC_MethodHook.MethodHookParam) {
+        if (selectHandling.get() == true) return
         val menuItem = param.args.getOrNull(0) as? android.view.MenuItem ?: return
         val clickedId = menuItem.itemId
         if (menuItems.snapshotFiltered(::aiMenuOwnerAllowed).none { it.id == clickedId }) return
 
-        val context = resolveContext(param.thisObject)
-        if (context == null) {
-            WeLogger.w(TAG, "failed to resolve Moments context, listener=${param.thisObject.javaClass.name}, item=$clickedId")
+        // 同一次点击可能被多个已 hook 的入口（Improve 点击类 → listener.c）先后走到，
+        // 按 MenuItem 身份 + 极短时间窗去重，避免「转发」被触发两次。
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val itemHash = System.identityHashCode(menuItem)
+        if (itemHash == lastHandledItemHash && nowMs - lastHandledAtMs in 0..800L) {
             return
         }
+        lastHandledItemHash = itemHash
+        lastHandledAtMs = nowMs
 
-        for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
-            try {
-                if (item.id == clickedId) {
-                    item.onClick(context)
-                    // 仅当原方法返回 void 时才设置 result = null
-                    if (param.method is java.lang.reflect.Method) {
-                        val returnType = (param.method as java.lang.reflect.Method).returnType
-                        if (returnType == Void.TYPE) {
-                            param.result = null
-                        }
-                    }
-                    return
-                }
-            } catch (e: Throwable) {
-                WeLogger.e(TAG, "onSelect callback failed", e)
+        selectHandling.set(true)
+        try {
+            val context = resolveContext(param.thisObject)
+            if (context == null) {
+                WeLogger.w(TAG, "failed to resolve Moments context, listener=${param.thisObject.javaClass.name}, item=$clickedId")
+                return
             }
+
+            for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
+                try {
+                    if (item.id == clickedId) {
+                        item.onClick(context)
+                        // 仅当原方法返回 void 时才设置 result = null
+                        if (param.method is java.lang.reflect.Method) {
+                            val returnType = (param.method as java.lang.reflect.Method).returnType
+                            if (returnType == Void.TYPE) {
+                                param.result = null
+                            }
+                        }
+                        return
+                    }
+                } catch (e: Throwable) {
+                    WeLogger.e(TAG, "onSelect callback failed", e)
+                }
+            }
+        } finally {
+            selectHandling.set(false)
         }
     }
 

@@ -515,7 +515,7 @@ fun BaseContactSelector(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("搜索昵称或微信号") },
+                        placeholder = { Text("搜索昵称、备注或微信号") },
                         leadingIcon = {
                             Icon(
                                 MaterialSymbols.Outlined.Search,
@@ -955,6 +955,7 @@ fun SingleContactSelector(
     title: String,
     contacts: List<IWeContact>,
     initialSelectedWxId: String?,
+    fullScreen: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -987,7 +988,8 @@ fun SingleContactSelector(
         },
         onItemClick = { contact ->
             selectedWxId = contact.wxId
-        }
+        },
+        fullScreen = fullScreen,
     )
 }
 
@@ -1099,9 +1101,10 @@ private fun filterSortedContacts(sorted: List<IWeContact>, query: String): List<
         contact.displayName.contains(query, ignoreCase = true) ||
                 contact.nickname.contains(query, ignoreCase = true) ||
                 contact.wxId.contains(query, ignoreCase = true) ||
-                // 备注名 / 真实微信号：用户常按这两项搜索（备注在 displayName 里带括号，
-                // 单独匹配一次更稳）；群聊/公众号模型没有这两个字段，安全跳过。
-                (contact is WeContact && contact.remarkName.contains(query, ignoreCase = true)) ||
+                // 备注名（好友备注 / 群备注，统一走 IWeContact.remarkName）与真实微信号：
+                // 用户常按这两项搜索；备注可能不在 displayName 里（历史数据 / 仅有 nickname 的模型），
+                // 单独匹配一次更稳。
+                contact.remarkName.contains(query, ignoreCase = true) ||
                 (contact is WeContact && contact.customWxId.contains(query, ignoreCase = true))
     }
 }
