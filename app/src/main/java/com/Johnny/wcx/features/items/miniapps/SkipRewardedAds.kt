@@ -466,7 +466,7 @@ object SkipRewardedAds : SwitchFeature(), IResolveDex {
             } else if (patched.contains(wa)) {
                 val repl = anchor + "if(h){var _liveFake={errMsg:\"private_openChannelsLive:ok\"," +
                     "rewardedDuration:999999,feedbackInfo:[],closeType:1};" +
-                    "$y(_liveFake,\"private_openChannelsLive\",{success:e,fail:t,complete:a});return;}" +
+                    "\$y(_liveFake,\"private_openChannelsLive\",{success:e,fail:t,complete:a});return;}" +
                     "By(\"private_openChannelsLive\",{feedId:"
                 patched = patched.replace(wa, repl)
                 WeLogger.i(TAG, "live ad bypass patched path=$path api=By")
