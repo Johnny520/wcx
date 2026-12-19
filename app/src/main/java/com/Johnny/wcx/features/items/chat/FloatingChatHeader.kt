@@ -2480,12 +2480,21 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         val base = chatListBasePaddings.getOrPut(recycler) { recycler.paddingTop }
         val density = layout.resources.displayMetrics.density
         val overlayBottom = overlayCardBottoms[layout]
+        // 标题卡下沿 (ChattingUILayout 坐标系): 状态栏 inset + 标题卡高 + 顶部间距
+        val headerBottom = statusBarOffset(layout) + header.height + (topGapDp * density).toInt()
+        // 列表顶部相对 ChattingUILayout 的实际位置：没有流内挂件时为 0；
+        // 若有标题区挂件（applyHeaderZoneCards 推下去的），这里就是挂件底部。
+        val recyclerTop = recycler.offsetTopIn(layout)
         val extra = when {
             // 内容宿主里的覆盖卡: 微信只补它自身高度, 我们补它相对列表顶部的下移量
-            overlayBottom != null -> (overlayBottom - recycler.offsetTopIn(layout)).coerceAtLeast(0)
-            // 流内挂件已把列表整体推到卡片下方
-            hasVisibleHeaderExtras(layout, header) -> 0
-            else -> statusBarOffset(layout) + header.height + (topGapDp * density).toInt()
+            overlayBottom != null -> (overlayBottom - recyclerTop).coerceAtLeast(0)
+            // 直接按几何算「首条消息还差多少才到标题卡下沿」。
+            // 旧实现用 hasVisibleHeaderExtras 遍历 ChattingUILayout 的子 View 猜「有没有流内挂件」，
+            // 只要这一层多出任意一个可见子 View（状态栏占位 / 其它容器），就误判为 extra=0 把
+            // 列表 paddingTop 清回 base → 内容顶到悬浮标题卡下面，首条消息和时间行被遮一半，
+            // 且每帧 reconcile 在 0 和正常值之间来回切（表现为「自己往上遮 / 下拉回弹」）。
+            // 用实际布局坐标判断：列表已经在标题卡下方时 headerBottom - recyclerTop <= 0，结果为 0。
+            else -> (headerBottom - recyclerTop).coerceAtLeast(0)
         }
         val target = base + extra
         if (recycler.paddingTop == target) return
@@ -2501,19 +2510,6 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         val target = base + extra
         if (recycler.paddingTop == target) return
         recycler.setPadding(recycler.paddingLeft, target, recycler.paddingRight, recycler.paddingBottom)
-    }
-
-    private fun hasVisibleHeaderExtras(layout: View, header: View): Boolean {
-        val host = contentHost(layout) ?: return false
-        val group = layout as? ViewGroup ?: return false
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child === host || child === header) continue
-            if (child.isGone) continue
-            if (child.javaClass.name == "android.view.ViewStub") continue
-            return true
-        }
-        return false
     }
 
     /**
