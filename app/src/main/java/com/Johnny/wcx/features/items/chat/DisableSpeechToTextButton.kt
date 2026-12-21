@@ -95,7 +95,7 @@ object DisableSpeechToTextButton : SwitchFeature() {
         return false
     }
 
-    private fun hideSpeechButton(root: ViewGroup) {
+    private fun hideSpeechButton(root: View) {
         val target = findSpeechInput(root)
         if (target == null) {
             WeLogger.i(TAG, "本次未找到 $SPEECH_INPUT（可能是非语音输入场景或版本结构变化）")
