@@ -47,8 +47,23 @@ object DisableSpeechToTextButton : SwitchFeature() {
                         WeLogger.i(TAG, "非聊天输入栏，跳过：$SPEECH_INPUT")
                         return
                     }
-                    // 构造期还没 addView 完，post 到下一帧再找
-                    footer.post { runCatching { hideSpeechButton(footer) } }
+                    // 构造期还没 addView 完；等挂到窗口后再判断是不是主输入栏，
+                    // 避免误伤长按弹出的浮层输入框（它不是 Activity content 的子树）。
+                    footer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {
+                            v.removeOnAttachStateChangeListener(this)
+                            v.post {
+                                runCatching {
+                                    if (isInActivityContent(v)) hideSpeechButton(v)
+                                    else WeLogger.i(TAG, "非主输入栏浮层，跳过")
+                                }
+                            }
+                        }
+
+                        override fun onViewDetachedFromWindow(v: View) {
+                            v.removeOnAttachStateChangeListener(this)
+                        }
+                    })
                 }
             })
             WeLogger.i(TAG, "已安装（$CHAT_FOOTER）")
@@ -67,6 +82,17 @@ object DisableSpeechToTextButton : SwitchFeature() {
         }
         val name = (context as? Activity)?.javaClass?.name.orEmpty()
         return name == "com.tencent.mm.ui.chatting.ChattingUI" || name.contains(".chatting.")
+    }
+
+    private fun isInActivityContent(view: View): Boolean {
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 24) {
+            if (current.id == android.R.id.content) return true
+            current = current.parent as? View
+            depth++
+        }
+        return false
     }
 
     private fun hideSpeechButton(root: ViewGroup) {
