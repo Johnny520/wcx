@@ -1,5 +1,7 @@
 package com.Johnny.wcx.features.items.chat
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.view.View
 import android.view.ViewGroup
 import com.Johnny.wcx.features.core.Feature
@@ -39,6 +41,12 @@ object DisableSpeechToTextButton : SwitchFeature() {
             XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? ViewGroup ?: return
+                    // ChatFooter 这个类名还被用于朋友圈评论、搜索等输入栏，
+                    // 只在聊天页（ChattingUI）里隐藏，避免误伤其它输入框。
+                    if (!isChatInputFooter(footer)) {
+                        WeLogger.i(TAG, "非聊天输入栏，跳过：$SPEECH_INPUT")
+                        return
+                    }
                     // 构造期还没 addView 完，post 到下一帧再找
                     footer.post { runCatching { hideSpeechButton(footer) } }
                 }
@@ -47,6 +55,18 @@ object DisableSpeechToTextButton : SwitchFeature() {
         }.onFailure {
             WeLogger.w(TAG, "安装失败：${it.message}")
         }
+    }
+
+    /** 从 View 的 Context 一路解包到 Activity，判断是否聊天页输入栏。 */
+    private fun isChatInputFooter(view: View): Boolean {
+        var context = view.context
+        var depth = 0
+        while (context is ContextWrapper && context !is Activity && depth < 8) {
+            context = context.baseContext ?: break
+            depth++
+        }
+        val name = (context as? Activity)?.javaClass?.name.orEmpty()
+        return name == "com.tencent.mm.ui.chatting.ChattingUI" || name.contains(".chatting.")
     }
 
     private fun hideSpeechButton(root: ViewGroup) {

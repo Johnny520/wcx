@@ -1,12 +1,15 @@
 package com.Johnny.wcx.utils.fix
 
+import android.content.Context
 import android.content.res.Resources
+import com.Johnny.wcx.utils.HostInfo
 import android.util.TypedValue
 import com.Johnny.wcx.utils.WeLogger
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import org.xmlpull.v1.XmlPullParserException
 import java.io.FileNotFoundException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 「资源表里有 ID、APK 里没有文件」的资源缺失兜底。
@@ -39,6 +42,25 @@ object ResourceFallbackGuard {
 
     @Volatile
     private var installed = false
+
+    /** 仅当模块 Compose 浮层存在时才接管 getString，避免给宿主高频调用增加开销。 */
+    private val composeUiDepth = AtomicInteger()
+    private val inStringHook = ThreadLocal.withInitial { false }
+
+    private val moduleResources: Resources? by lazy {
+        runCatching {
+            val host = HostInfo.application
+            host.createPackageContext("com.Johnny.wcx", Context.CONTEXT_IGNORE_SECURITY).resources
+        }.onFailure { e ->
+            WeLogger.w(TAG, "module resources unavailable: ${e.message}")
+        }.getOrNull()
+    }
+
+    @JvmStatic
+    fun composeUiEnter() { composeUiDepth.incrementAndGet() }
+
+    @JvmStatic
+    fun composeUiExit() { if (composeUiDepth.get() > 0) composeUiDepth.decrementAndGet() }
 
     fun install() {
         if (installed) return
@@ -83,6 +105,54 @@ object ResourceFallbackGuard {
             WeLogger.i(TAG, "installed for raw svg resources")
         }.onFailure { e ->
             WeLogger.e(TAG, "install failed", e)
+        }
+        installStringFallback()
+    }
+
+    /**
+     * Compose 的无障碍遍历会用宿主 Resources 去 getString(模块 R.string.id)，
+     * 宿主资源表里没有这个 ID 就直接抛 NotFoundException 把微信主线程打崩
+     * （实测：Android 16 + 删除好友确认弹窗，ID 0x7f110ddd = 模块 string/tab）。
+     *
+     * 只在模块 Compose 浮层显示期间接管单参 getString(int)，且只有原实现抛
+     * NotFoundException、并且该 ID 在模块资源表里确实存在时才降级为模块字符串；
+     * 其余情况原样抛错，不掩盖宿主真实问题。
+     */
+    private fun installStringFallback() {
+        runCatching {
+            XposedBridge.hookAllMethods(
+                Resources::class.java,
+                "getString",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (composeUiDepth.get() == 0 || inStringHook.get() == true) return
+                        if (param.args.size != 1 || param.args[0] !is Int) return
+                        val id = param.args[0] as Int
+                        try {
+                            param.result = XposedBridge.invokeOriginalMethod(
+                                param.method, param.thisObject, param.args
+                            )
+                        } catch (t: Throwable) {
+                            if (t !is Resources.NotFoundException) throw t
+                            val res = moduleResources ?: throw t
+                            inStringHook.set(true)
+                            val fallback = try {
+                                res.getString(id)
+                            } catch (_: Resources.NotFoundException) {
+                                null
+                            } finally {
+                                inStringHook.set(false)
+                            }
+                            if (fallback == null) throw t
+                            WeLogger.w(TAG, "getString fallback for module resource 0x${Integer.toHexString(id)}")
+                            param.result = fallback
+                        }
+                    }
+                },
+            )
+            WeLogger.i(TAG, "installed string fallback for Compose accessibility")
+        }.onFailure { e ->
+            WeLogger.w(TAG, "install string fallback failed: ${e.message}")
         }
     }
 
