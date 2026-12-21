@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Point
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -42,6 +44,9 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.hookBeforeDirectly
 import com.Johnny.wcx.utils.reflection.bool
 import com.Johnny.wcx.utils.reflection.int
+import java.util.Collections
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Feature(
     name = "半屏相册选择器",
@@ -136,6 +141,9 @@ object HalfScreenAlbumPicker : ClickableFeature() {
 
     /** Live only while the picker is inside onCreate; see [installTransitionCapture]. */
     private var transitionCaptureUnhook: de.robv.android.xposed.XC_MethodHook.Unhook? = null
+
+    /** 已经延迟放行过的跳板页，防止未绘制时反复拦截 startActivityForResult 形成死循环。 */
+    private val deferredEntries = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
 
     /**
      * The close animation pair the picker gives itself, read straight out of its intent.
@@ -409,23 +417,41 @@ object HalfScreenAlbumPicker : ClickableFeature() {
             }
 
             val decor = entry.window.decorView
-            // Already laid out (and therefore drawn at least once): launch straight away. This
-            // also covers a reused GalleryEntryUI instance reaching this method again.
-            if (decor.isLaidOut) return@hookBefore
+            // Already laid out (and therefore drawn at least once), or already deferred once:
+            // launch straight away. The second condition is load-bearing — a blank trampoline
+            // may never become laid out, so without it the re-entered call would be intercepted
+            // again and again, leaving the user stuck on a blank screen after taking a photo.
+            if (decor.isLaidOut || !deferredEntries.add(entry)) return@hookBefore
 
             // Skip the immediate redirect; retry once the trampoline's first frame has been
-            // submitted. The re-entered startActivityForResult then sees the laid-out decor and
-            // passes through to the original method.
+            // submitted, or after a short timeout if no frame ever arrives (system camera's
+            // post-capture preview on some OEMs / Android 16 never draws the blank trampoline).
             result = null
-            decor.viewTreeObserver.addOnPreDrawListener(
-                object : ViewTreeObserver.OnPreDrawListener {
-                    override fun onPreDraw(): Boolean {
-                        decor.viewTreeObserver.removeOnPreDrawListener(this)
-                        decor.post { entry.startActivityForResult(intent, requestCode) }
-                        return true
+            val redirected = AtomicBoolean(false)
+            lateinit var listener: ViewTreeObserver.OnPreDrawListener
+            fun redirect() {
+                if (!redirected.compareAndSet(false, true)) return
+                runCatching { decor.viewTreeObserver.removeOnPreDrawListener(listener) }
+                if (entry.isFinishing || entry.isDestroyed) return
+                decor.post {
+                    if (!entry.isFinishing && !entry.isDestroyed) {
+                        entry.startActivityForResult(intent, requestCode)
                     }
                 }
-            )
+            }
+            listener = object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    redirect()
+                    return true
+                }
+            }
+            decor.viewTreeObserver.addOnPreDrawListener(listener)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!redirected.get()) {
+                    WeLogger.w(TAG, "跳板页未产生首帧，超时兜底放行拍照预览")
+                    redirect()
+                }
+            }, 200L)
         }
     }
 
