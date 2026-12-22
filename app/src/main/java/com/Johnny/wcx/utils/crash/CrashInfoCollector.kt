@@ -365,6 +365,7 @@ object CrashInfoCollector {
      * - SYSTEM_RESTART system_server 已重启（DeadSystemException），崩溃是连带结果
      * - HOST_RESOURCE  宿主资源加载失败（资源 ID 与文件在运行时不匹配）
      * - HOST_ASSERT    宿主内部主动断言失败（数据/状态校验）
+     * - HOST_MEMORY_GUARD 微信 ProcessElf 内存/性能守护主动杀进程
      * - HOST_OTHER     宿主自身其它异常
      */
     private fun classifyCrash(throwable: Throwable): CrashClass = try {
@@ -393,6 +394,16 @@ object CrashInfoCollector {
                 title = "系统核心进程已重启，本崩溃是连带结果，非模块导致",
                 reason = "DeadSystemException 表示 system_server 已死亡；崩溃发生时手机通常正在系统重启或异常中，所有应用的窗口通信都会受影响。",
                 advice = "无需处理。如需排查重启原因，请查看系统侧记录（tombstone / dropbox），应用侧日志无法定位。",
+            )
+
+            causeChain(throwable).any {
+                it.message?.contains("ProcessEfl found exception", ignoreCase = true) == true ||
+                    it.stackTrace.any { e -> e.className.endsWith("AbstractProcessChecker") }
+            } -> CrashClass(
+                code = "HOST_MEMORY_GUARD",
+                title = "微信自身性能守护杀进程，非模块代码崩溃",
+                reason = "微信 ProcessElf 检测到进程内存/资源占用超过其阈值（HardMode），主动 kill 进程；调用栈中没有模块代码。",
+                advice = "先升级到最新版 WCX（后续版本已做日志降噪、主线程 Dex 异步化等内存/卡顿治理）；若新版仍出现，请提供崩溃前的完整运行日志及「模块自检-上次退出原因」以定位内存大头。",
             )
 
             classNames.any { it.contains("Resources\$NotFoundException") } -> CrashClass(
