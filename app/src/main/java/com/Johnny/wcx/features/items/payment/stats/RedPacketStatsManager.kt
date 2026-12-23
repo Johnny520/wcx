@@ -210,7 +210,7 @@ object RedPacketStatsManager {
                 avgAmount = if (success.isEmpty()) 0.0 else totalAmount / success.size,
                 failedCount = filtered.count { !it.success }.toLong(),
                 months = months,
-                records = filtered.take(RECENT_LIMIT),
+                records = RedPacketNameResolver.decorate(filtered.take(RECENT_LIMIT)),
             )
         }.onFailure { WeLogger.e(TAG, "failed to load year report", it) }
             .getOrDefault(YearReport())
@@ -239,7 +239,7 @@ object RedPacketStatsManager {
     suspend fun exportText(): ExportResult = withContext(Dispatchers.IO) {
         try {
             val db = RedPacketStatsDatabase.get(HostInfo.application)
-            val records = db.dao().allRecords()
+            val records = RedPacketNameResolver.decorate(db.dao().allRecords())
             val total = db.dao().totalStats()
             val now = System.currentTimeMillis()
 
