@@ -78,7 +78,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     private var adminText by WePrefs.prefOption("group_role_admin_text", "管理员")
     private var memberText by WePrefs.prefOption("group_role_member_text", "成员")
 
-    private var showMember by WePrefs.prefOption("group_role_show_member", false)
+    private var showMember by WePrefs.prefOption("group_role_show_member", true)
 
     private fun parseColor(value: String, fallback: String): Int =
         runCatching { value.toColorInt() }.getOrElse { fallback.toColorInt() }
@@ -208,7 +208,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
             .get() as? TextView? ?: return
         // 消息 View 复用时 onCreateView 可能在同一 TextView 上重复触发；
         // 先剥离之前加过的身份胶囊，避免「成员 成员 成员 …」层层叠加。
-        val displayName = stripRoleBadges(textView.text, listOf(ownerText, adminText, memberText))
+        val displayName = stripRoleBadges(textView.text)
 
         val roleText = when (role) {
             1 -> ownerText
@@ -237,7 +237,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
         }
 
         sb.setSpan(
-            RoundedBackgroundSpan(
+            RoleBadgeSpan(
                 backgroundColor = bgColor,
                 textColor = fgColor,
                 cornerRadius = 16f,
@@ -252,24 +252,28 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     }
 }
 
-private fun stripRoleBadges(text: CharSequence, roleTexts: List<String>): CharSequence {
-    val prefixes = roleTexts.map { "$it " }
-    var current = text
-    var changed = true
-    while (changed) {
-        changed = false
-        for (prefix in prefixes) {
-            if (current.startsWith(prefix)) {
-                current = current.subSequence(prefix.length, current.length)
-                changed = true
-                break
-            }
-        }
+/**
+ * 消息 View 每次绑定/复用都会触发 onCreateView，而原文本里可能还留着上一次
+ * 加的身份胶囊。用专用 Span 作为标记，剥离所有历史身份标签（群主/管理员/成员
+ * 或用户自定义文案），且不影响昵称上的其它 Span。
+ */
+private fun stripRoleBadges(text: CharSequence): CharSequence {
+    if (text !is Spanned) return text
+    val spans = text.getSpans(0, text.length, RoleBadgeSpan::class.java)
+    if (spans.isEmpty()) return text
+    val out = SpannableStringBuilder(text)
+    spans.sortedByDescending { out.getSpanStart(it) }.forEach { span ->
+        val start = out.getSpanStart(span)
+        if (start < 0) return@forEach
+        var end = out.getSpanEnd(span)
+        if (end < out.length && out[end] == ' ') end++
+        out.delete(start, end)
+        out.removeSpan(span)
     }
-    return if (current === text) text else SpannableStringBuilder(current)
+    return out
 }
 
-private class RoundedBackgroundSpan(
+private class RoleBadgeSpan(
     private val backgroundColor: Int,
     private val textColor: Int,
     private val cornerRadius: Float = 12f,
