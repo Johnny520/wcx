@@ -208,7 +208,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
             .get() as? TextView? ?: return
         // 消息 View 复用时 onCreateView 可能在同一 TextView 上重复触发；
         // 先剥离之前加过的身份胶囊，避免「成员 成员 成员 …」层层叠加。
-        val displayName = stripRoleBadges(textView.text)
+        val displayName = stripRoleBadges(textView.text, listOf(ownerText, adminText, memberText))
 
         val roleText = when (role) {
             1 -> ownerText
@@ -252,8 +252,8 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     }
 }
 
-private fun stripRoleBadges(text: CharSequence): CharSequence {
-    val prefixes = listOf("$ownerText ", "$adminText ", "$memberText ")
+private fun stripRoleBadges(text: CharSequence, roleTexts: List<String>): CharSequence {
+    val prefixes = roleTexts.map { "$it " }
     var current = text
     var changed = true
     while (changed) {
