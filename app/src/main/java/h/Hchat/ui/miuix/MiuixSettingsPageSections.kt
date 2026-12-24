@@ -129,6 +129,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateListOf
@@ -1936,6 +1937,16 @@ internal fun MessageBubbleMiuixPage(
     onBack: () -> Unit
 ) {
     val sp = remember { HchatStorage.preferences(context, MessageBubbleSettings.PREFS_NAME) }
+    val initialGlass = remember { MessageBubbleSettings.readLiquidGlass(sp) }
+    val glassSupported = remember { Build.VERSION.SDK_INT >= 33 }
+    var liquidGlassEnabled by remember { mutableStateOf(initialGlass.enabled) }
+    var liquidGlassBlurEnable by remember { mutableStateOf(initialGlass.glassEnabled) }
+    var liquidGlassBlur by remember { mutableStateOf(initialGlass.blurRadius) }
+    var liquidGlassAlpha by remember { mutableStateOf(initialGlass.glassAlpha) }
+    var liquidGlassRefraction by remember { mutableStateOf(initialGlass.refraction) }
+    var liquidGlassDispersion by remember { mutableStateOf(initialGlass.dispersion) }
+    var liquidGlassCorner by remember { mutableStateOf(initialGlass.cornerRadius) }
+    var liquidGlassTintOutgoing by remember { mutableStateOf(initialGlass.tintOutgoing) }
     var enabled by remember {
         mutableStateOf(sp.getBoolean(MessageBubbleSettings.KEY_ENABLE, MessageBubbleSettings.DEFAULT_ENABLE))
     }
@@ -1965,13 +1976,132 @@ internal fun MessageBubbleMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "基础") }
+            item { SmallTitle(text = "液态玻璃气泡") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = liquidGlassEnabled,
+                        title = "启用液态玻璃气泡",
+                        summary = "将普通与系统消息气泡替换为液态玻璃质感，自动透出聊天背景并适配深浅色",
+                        onCheckedChange = {
+                            liquidGlassEnabled = it
+                            sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_ENABLE, it).apply()
+                        }
+                    )
+                    if (liquidGlassEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = liquidGlassBlurEnable,
+                            title = "实时背景模糊与折射",
+                            summary = if (glassSupported) {
+                                "开启聊天壁纸模糊和边缘折射，关闭后改用半透明光泽质感"
+                            } else {
+                                "当前系统不支持 GPU 实时折射，将使用背景模糊与半透明光泽质感"
+                            },
+                            onCheckedChange = {
+                                liquidGlassBlurEnable = it
+                                sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_BLUR_ENABLE, it).apply()
+                            }
+                        )
+                        if (liquidGlassBlurEnable) {
+                            InsetDivider()
+                            LiquidGlassSliderRow(
+                                label = "模糊强度 ${liquidGlassBlur}dp",
+                                value = liquidGlassBlur,
+                                valueRange = MessageBubbleSettings.MIN_BLUR..MessageBubbleSettings.MAX_BLUR,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    liquidGlassBlur = MessageBubbleSettings.normalizeBlur(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_BLUR, liquidGlassBlur).apply()
+                                }
+                            )
+                            InsetDivider()
+                            LiquidGlassSliderRow(
+                                label = "边缘折射 ${liquidGlassRefraction}dp",
+                                value = liquidGlassRefraction,
+                                valueRange = MessageBubbleSettings.MIN_REFRACTION..MessageBubbleSettings.MAX_REFRACTION,
+                                keyPoints = listOf(0f, 9f, 18f, 27f, 36f),
+                                onValueChange = {
+                                    liquidGlassRefraction = MessageBubbleSettings.normalizeRefraction(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_REFRACTION, liquidGlassRefraction).apply()
+                                }
+                            )
+                            InsetDivider()
+                            SwitchRow(
+                                checked = liquidGlassDispersion,
+                                title = "边缘色散",
+                                summary = "给气泡玻璃边缘增加细微色散光晕，会略微增加 GPU 开销",
+                                onCheckedChange = {
+                                    liquidGlassDispersion = it
+                                    sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_DISPERSION, it).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        LiquidGlassSliderRow(
+                            label = "表面不透明度 ${liquidGlassAlpha}%",
+                            value = liquidGlassAlpha,
+                            valueRange = MessageBubbleSettings.MIN_ALPHA..MessageBubbleSettings.MAX_ALPHA,
+                            keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                            onValueChange = {
+                                liquidGlassAlpha = MessageBubbleSettings.normalizeAlpha(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_ALPHA, liquidGlassAlpha).apply()
+                            }
+                        )
+                        InsetDivider()
+                        LiquidGlassSliderRow(
+                            label = "胶囊圆角 ${liquidGlassCorner}dp",
+                            value = liquidGlassCorner,
+                            valueRange = MessageBubbleSettings.MIN_CORNER..MessageBubbleSettings.MAX_CORNER,
+                            keyPoints = listOf(8f, 14f, 22f, 28f, 32f),
+                            onValueChange = {
+                                liquidGlassCorner = MessageBubbleSettings.normalizeCorner(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_CORNER, liquidGlassCorner).apply()
+                            }
+                        )
+                        InsetDivider()
+                        SwitchRow(
+                            checked = liquidGlassTintOutgoing,
+                            title = "右侧气泡保留绿色色调",
+                            summary = "开启后自己发送的气泡带有清透绿玻璃光泽，关闭后为纯净冰晶质感",
+                            onCheckedChange = {
+                                liquidGlassTintOutgoing = it
+                                sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_TINT_OUTGOING, it).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复液态玻璃默认参数",
+                            summary = "还原模糊强度、折射、透明度、圆角与色调",
+                            onClick = {
+                                MessageBubbleSettings.resetLiquidGlass(sp)
+                                liquidGlassBlurEnable = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_BLUR_ENABLE
+                                liquidGlassBlur = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_BLUR
+                                liquidGlassAlpha = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_ALPHA
+                                liquidGlassRefraction = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_REFRACTION
+                                liquidGlassDispersion = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_DISPERSION
+                                liquidGlassCorner = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_CORNER
+                                liquidGlassTintOutgoing = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_TINT_OUTGOING
+                            }
+                        )
+                    }
+                }
+            }
+            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "自定义图片气泡") }
             item {
                 SettingsCard {
                     SwitchRow(
                         checked = enabled,
-                        title = "启用消息气泡",
-                        summary = "使用本地图片替换微信原生消息气泡",
+                        title = "启用自定义图片气泡",
+                        summary = "使用本地图片替换微信原生消息气泡（开启液态玻璃时仍对红包/转账生效）",
                         onCheckedChange = {
                             enabled = it
                             sp.edit().putBoolean(MessageBubbleSettings.KEY_ENABLE, it).apply()

@@ -6,8 +6,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.TextView
 import de.robv.android.xposed.XC_MethodHook
 import com.Johnny.wcx.R
@@ -20,16 +22,20 @@ import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.items.messagetextcolor.MessageTextColorSettings
 import h.Hchat.preferences.HchatStorage
+import h.Hchat.ui.miuix.liquid.LiquidGlassDrawable
+import h.Hchat.ui.miuix.liquid.LiquidGlassDrawableStyle
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.ArrayDeque
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 class MessageBubbleFeature : BaseFeature() {
     private var renderer: MessageBubbleRenderer? = null
@@ -171,7 +177,12 @@ private class MessageBubbleRenderer(
             messageContent
         )
         if (targets.isEmpty()) return
-        if (!prefs.getBoolean(MessageBubbleSettings.KEY_ENABLE, MessageBubbleSettings.DEFAULT_ENABLE)) return
+        val imageBubbleEnabled = prefs.getBoolean(
+            MessageBubbleSettings.KEY_ENABLE,
+            MessageBubbleSettings.DEFAULT_ENABLE
+        )
+        val liquidGlassConfig = MessageBubbleSettings.readLiquidGlass(prefs)
+        if (!imageBubbleEnabled && !liquidGlassConfig.enabled) return
 
         val messageOutgoing = message?.let {
             parseInt(readMessageValue(it, "getIsSend", "field_isSend", "isSend"))?.let { value -> value != 0 }
@@ -212,23 +223,161 @@ private class MessageBubbleRenderer(
         } else {
             emptyList()
         }
+        val useLiquidGlass = liquidGlassConfig.enabled &&
+            (kind == MessageBubbleKind.GENERAL || kind == MessageBubbleKind.SYSTEM)
         var associatedTextBound = false
         val applied = ArrayList<View>(targets.size)
         targets.forEach { target ->
-            val choice = resolveDrawable(target.context, kind, outgoing, darkMode, separateDark)
-                ?: return@forEach
             val additionalTextTargets = if (!associatedTextBound) associatedTextTargets else emptyList()
-            applyDrawable(
-                target,
-                choice.drawable,
-                choice.slot,
-                autoTextContrast,
-                additionalTextTargets
-            )
+            if (useLiquidGlass) {
+                val drawable = createLiquidGlassBubbleDrawable(
+                    target = target,
+                    kind = kind,
+                    outgoing = outgoing,
+                    darkMode = darkMode,
+                    config = liquidGlassConfig
+                )
+                val recommendedColor = if (autoTextContrast) {
+                    if (darkMode) Color.WHITE else Color.BLACK
+                } else {
+                    null
+                }
+                applyDrawableInternal(
+                    view = target,
+                    drawable = drawable,
+                    recommendedTextColor = recommendedColor,
+                    additionalTextTargets = additionalTextTargets,
+                    liquidGlassElevationDp = if (kind == MessageBubbleKind.SYSTEM) 2.0f else 3.5f,
+                    liquidGlassDarkMode = darkMode
+                )
+            } else if (imageBubbleEnabled) {
+                val choice = resolveDrawable(target.context, kind, outgoing, darkMode, separateDark)
+                    ?: return@forEach
+                applyDrawable(
+                    target,
+                    choice.drawable,
+                    choice.slot,
+                    autoTextContrast,
+                    additionalTextTargets
+                )
+            } else {
+                return@forEach
+            }
             if (additionalTextTargets.isNotEmpty()) associatedTextBound = true
             applied += target
         }
         if (applied.isNotEmpty()) root.setTag(R.id.hchat_message_bubble_target, applied)
+    }
+
+    private fun createLiquidGlassBubbleDrawable(
+        target: View,
+        kind: MessageBubbleKind,
+        outgoing: Boolean,
+        darkMode: Boolean,
+        config: MessageBubbleLiquidGlassConfig
+    ): Drawable {
+        val density = target.resources.displayMetrics.density
+        val alphaFactor = config.glassAlpha / 100f
+        val (topColor, midColor, bottomColor) = resolveBubbleGlassSurfaceColors(
+            kind = kind,
+            outgoing = outgoing,
+            darkMode = darkMode,
+            tintOutgoing = config.tintOutgoing,
+            alphaFactor = alphaFactor
+        )
+        val baseRadius = config.cornerRadius.toFloat()
+        val style = LiquidGlassDrawableStyle(
+            glassEnabled = config.glassEnabled,
+            isDark = darkMode,
+            blurRadiusDp = config.blurRadius,
+            glassAlpha = config.glassAlpha,
+            refractionDp = config.refraction,
+            dispersion = config.dispersion,
+            topLeftRadiusDp = baseRadius,
+            topRightRadiusDp = baseRadius,
+            bottomRightRadiusDp = baseRadius,
+            bottomLeftRadiusDp = baseRadius,
+            topSurfaceColor = topColor,
+            midSurfaceColor = midColor,
+            bottomSurfaceColor = bottomColor,
+            borderWidthDp = 0.55f
+        )
+        return LiquidGlassDrawable(
+            hostViewRef = WeakReference(target),
+            style = style,
+            density = density
+        )
+    }
+
+    private fun resolveBubbleGlassSurfaceColors(
+        kind: MessageBubbleKind,
+        outgoing: Boolean,
+        darkMode: Boolean,
+        tintOutgoing: Boolean,
+        alphaFactor: Float
+    ): Triple<Int, Int, Int> {
+        fun argb(alpha: Float, r: Int, g: Int, b: Int): Int {
+            return Color.argb((alpha.coerceIn(0f, 1f) * 255f).roundToInt(), r, g, b)
+        }
+        // Keep surface tint genuinely translucent (matching FloatingChatFooter/TopBar's ~15-30% glass
+        // opacity) so the chat backdrop & refracted wallpaper read as real clear glass instead of solid paper.
+        val t = alphaFactor.coerceIn(0.05f, 1f)
+        if (kind == MessageBubbleKind.SYSTEM) {
+            return if (darkMode) {
+                Triple(
+                    argb((t * 0.72f).coerceIn(0.08f, 0.82f), 54, 58, 68),
+                    argb((t * 0.44f).coerceIn(0.05f, 0.72f), 28, 32, 38),
+                    argb((t * 0.58f).coerceIn(0.06f, 0.78f), 40, 44, 52)
+                )
+            } else {
+                Triple(
+                    argb((t * 0.75f).coerceIn(0.08f, 0.85f), 255, 255, 255),
+                    argb((t * 0.42f).coerceIn(0.05f, 0.74f), 236, 241, 248),
+                    argb((t * 0.56f).coerceIn(0.06f, 0.80f), 246, 249, 255)
+                )
+            }
+        }
+        return if (darkMode) {
+            if (outgoing && tintOutgoing) {
+                Triple(
+                    argb((t * 0.96f + 0.08f).coerceIn(0.14f, 0.88f), 44, 168, 96),
+                    argb((t * 0.62f + 0.05f).coerceIn(0.09f, 0.78f), 22, 114, 64),
+                    argb((t * 0.78f + 0.06f).coerceIn(0.11f, 0.84f), 32, 140, 80)
+                )
+            } else if (outgoing) {
+                Triple(
+                    argb((t * 0.92f + 0.06f).coerceIn(0.12f, 0.88f), 74, 84, 102),
+                    argb((t * 0.58f + 0.04f).coerceIn(0.08f, 0.76f), 38, 44, 56),
+                    argb((t * 0.74f + 0.05f).coerceIn(0.10f, 0.82f), 54, 62, 76)
+                )
+            } else {
+                Triple(
+                    argb((t * 0.90f + 0.05f).coerceIn(0.10f, 0.88f), 56, 60, 70),
+                    argb((t * 0.54f + 0.03f).coerceIn(0.07f, 0.76f), 28, 30, 36),
+                    argb((t * 0.72f + 0.04f).coerceIn(0.09f, 0.82f), 40, 44, 52)
+                )
+            }
+        } else {
+            if (outgoing && tintOutgoing) {
+                Triple(
+                    argb((t * 0.96f + 0.08f).coerceIn(0.14f, 0.88f), 138, 236, 134),
+                    argb((t * 0.60f + 0.05f).coerceIn(0.09f, 0.78f), 112, 224, 108),
+                    argb((t * 0.76f + 0.06f).coerceIn(0.11f, 0.84f), 126, 230, 122)
+                )
+            } else if (outgoing) {
+                Triple(
+                    argb((t * 0.88f + 0.05f).coerceIn(0.10f, 0.88f), 236, 246, 255),
+                    argb((t * 0.48f + 0.03f).coerceIn(0.06f, 0.76f), 218, 234, 252),
+                    argb((t * 0.66f + 0.04f).coerceIn(0.08f, 0.82f), 228, 242, 255)
+                )
+            } else {
+                Triple(
+                    argb((t * 0.88f + 0.05f).coerceIn(0.10f, 0.88f), 255, 255, 255),
+                    argb((t * 0.46f + 0.03f).coerceIn(0.06f, 0.76f), 236, 242, 250),
+                    argb((t * 0.64f + 0.04f).coerceIn(0.08f, 0.82f), 246, 250, 255)
+                )
+            }
+        }
     }
 
     private fun resolveDrawable(
@@ -623,6 +772,17 @@ private class MessageBubbleRenderer(
         } else {
             null
         }
+        applyDrawableInternal(view, drawable, recommendedTextColor, additionalTextTargets)
+    }
+
+    private fun applyDrawableInternal(
+        view: View,
+        drawable: Drawable,
+        recommendedTextColor: Int?,
+        additionalTextTargets: List<TextTarget>,
+        liquidGlassElevationDp: Float = 0f,
+        liquidGlassDarkMode: Boolean = false
+    ) {
         val textColorStates = recommendedTextColor?.let { color ->
             val targets = LinkedHashMap<TextView, TextTarget>()
             collectTextTargets(view).forEach { target -> targets.putIfAbsent(target.textView, target) }
@@ -631,13 +791,44 @@ private class MessageBubbleRenderer(
                 createTextColorState(target, color)
             }
         }.orEmpty()
+        val parentClipStates = if (liquidGlassElevationDp > 0f) {
+            val saved = ArrayList<ParentClipState>(2)
+            var p = view.parent
+            var depth = 0
+            while (p is ViewGroup && depth < 2) {
+                val clsName = p.javaClass.name
+                if (p is android.widget.AbsListView ||
+                    clsName.endsWith("RecyclerView") ||
+                    clsName.endsWith("MMChattingListView") ||
+                    clsName.endsWith("MMPullDownView")
+                ) {
+                    break
+                }
+                saved += ParentClipState(
+                    group = WeakReference(p),
+                    clipChildren = p.clipChildren,
+                    clipToPadding = p.clipToPadding
+                )
+                p = p.parent
+                depth++
+            }
+            saved
+        } else {
+            emptyList()
+        }
         val state = OriginalState(
             background = view.background,
             paddingLeft = view.paddingLeft,
             paddingTop = view.paddingTop,
             paddingRight = view.paddingRight,
             paddingBottom = view.paddingBottom,
-            textColorStates = textColorStates
+            textColorStates = textColorStates,
+            hasElevationMutation = liquidGlassElevationDp > 0f,
+            elevation = view.elevation,
+            outlineProvider = view.outlineProvider,
+            ambientShadowColor = if (Build.VERSION.SDK_INT >= 28) view.outlineAmbientShadowColor else 0,
+            spotShadowColor = if (Build.VERSION.SDK_INT >= 28) view.outlineSpotShadowColor else 0,
+            parentClipStates = parentClipStates
         )
         view.setTag(R.id.hchat_message_bubble_original, state)
         view.background = drawable
@@ -646,19 +837,42 @@ private class MessageBubbleRenderer(
             val drawablePadding = Rect()
             val hasHorizontalPadding = drawable.getPadding(drawablePadding) &&
                 drawablePadding.left + drawablePadding.right > 0
+            val minCapsuleHPad = if (liquidGlassElevationDp > 0f) {
+                (15f * view.resources.displayMetrics.density).roundToInt()
+            } else {
+                0
+            }
             val left = if (hasHorizontalPadding) {
                 drawablePadding.left
             } else {
-                (state.paddingLeft + state.paddingRight) / 2
+                maxOf((state.paddingLeft + state.paddingRight) / 2, minCapsuleHPad)
             }
             val right = if (hasHorizontalPadding) {
                 drawablePadding.right
             } else {
-                state.paddingLeft + state.paddingRight - left
+                maxOf(state.paddingLeft + state.paddingRight - (state.paddingLeft + state.paddingRight) / 2, minCapsuleHPad)
             }
             view.setPadding(left, state.paddingTop, right, state.paddingBottom)
         } else {
             view.setPadding(state.paddingLeft, state.paddingTop, state.paddingRight, state.paddingBottom)
+        }
+        if (liquidGlassElevationDp > 0f) {
+            val density = view.resources.displayMetrics.density
+            view.outlineProvider = ViewOutlineProvider.BACKGROUND
+            view.elevation = liquidGlassElevationDp * density
+            if (Build.VERSION.SDK_INT >= 28) {
+                val ambient = if (liquidGlassDarkMode) Color.argb(120, 0, 0, 0) else Color.argb(26, 0, 0, 0)
+                val spot = if (liquidGlassDarkMode) Color.argb(155, 0, 0, 0) else Color.argb(42, 0, 0, 0)
+                view.outlineAmbientShadowColor = ambient
+                view.outlineSpotShadowColor = spot
+            }
+            parentClipStates.forEach { clipState ->
+                clipState.group.get()?.let { group ->
+                    group.clipChildren = false
+                    group.clipToPadding = false
+                }
+            }
+            view.invalidateOutline()
         }
         recommendedTextColor?.let { color ->
             textColorStates.forEach { textState -> applyTextContrast(textState, color) }
@@ -799,6 +1013,21 @@ private class MessageBubbleRenderer(
         val state = view.getTag(R.id.hchat_message_bubble_original) as? OriginalState ?: return
         view.background = state.background
         view.setPadding(state.paddingLeft, state.paddingTop, state.paddingRight, state.paddingBottom)
+        if (state.hasElevationMutation) {
+            view.elevation = state.elevation
+            view.outlineProvider = state.outlineProvider
+            if (Build.VERSION.SDK_INT >= 28) {
+                view.outlineAmbientShadowColor = state.ambientShadowColor
+                view.outlineSpotShadowColor = state.spotShadowColor
+            }
+            state.parentClipStates.forEach { clipState ->
+                clipState.group.get()?.let { group ->
+                    group.clipChildren = clipState.clipChildren
+                    group.clipToPadding = clipState.clipToPadding
+                }
+            }
+            view.invalidateOutline()
+        }
         state.textColorStates.forEach(::restoreTextColor)
         view.setTag(R.id.hchat_message_bubble_original, null)
         view.invalidate()
@@ -966,13 +1195,25 @@ private class MessageBubbleRenderer(
             Configuration.UI_MODE_NIGHT_YES
     }
 
+    private data class ParentClipState(
+        val group: WeakReference<ViewGroup>,
+        val clipChildren: Boolean,
+        val clipToPadding: Boolean
+    )
+
     private data class OriginalState(
         val background: Drawable?,
         val paddingLeft: Int,
         val paddingTop: Int,
         val paddingRight: Int,
         val paddingBottom: Int,
-        val textColorStates: List<TextColorState>
+        val textColorStates: List<TextColorState>,
+        val hasElevationMutation: Boolean = false,
+        val elevation: Float = 0f,
+        val outlineProvider: ViewOutlineProvider? = null,
+        val ambientShadowColor: Int = 0,
+        val spotShadowColor: Int = 0,
+        val parentClipStates: List<ParentClipState> = emptyList()
     )
 
     private data class TextTarget(
