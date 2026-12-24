@@ -78,7 +78,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     private var adminText by WePrefs.prefOption("group_role_admin_text", "管理员")
     private var memberText by WePrefs.prefOption("group_role_member_text", "成员")
 
-    private var showMember by WePrefs.prefOption("group_role_show_member", true)
+    private var showMember by WePrefs.prefOption("group_role_show_member", false)
 
     private fun parseColor(value: String, fallback: String): Int =
         runCatching { value.toColorInt() }.getOrElse { fallback.toColorInt() }
@@ -206,7 +206,9 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
             }
             // might be null and throw NPE, although it doesn't affect functionality, I don't want it to litter the error logs
             .get() as? TextView? ?: return
-        val displayName = textView.text
+        // 消息 View 复用时 onCreateView 可能在同一 TextView 上重复触发；
+        // 先剥离之前加过的身份胶囊，避免「成员 成员 成员 …」层层叠加。
+        val displayName = stripRoleBadges(textView.text)
 
         val roleText = when (role) {
             1 -> ownerText
@@ -250,6 +252,23 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     }
 }
 
+private fun stripRoleBadges(text: CharSequence): CharSequence {
+    val prefixes = listOf("$ownerText ", "$adminText ", "$memberText ")
+    var current = text
+    var changed = true
+    while (changed) {
+        changed = false
+        for (prefix in prefixes) {
+            if (current.startsWith(prefix)) {
+                current = current.subSequence(prefix.length, current.length)
+                changed = true
+                break
+            }
+        }
+    }
+    return if (current === text) text else SpannableStringBuilder(current)
+}
+
 private class RoundedBackgroundSpan(
     private val backgroundColor: Int,
     private val textColor: Int,
@@ -279,6 +298,7 @@ private class RoundedBackgroundSpan(
         paint: Paint
     ) {
         val width = paint.measureText(text, start, end)
+        val previousColor = paint.color
 
         val rect = RectF(x, top.toFloat(), x + width + padding * 2, bottom.toFloat())
 
@@ -287,5 +307,6 @@ private class RoundedBackgroundSpan(
 
         paint.color = textColor
         canvas.drawText(text, start, end, x + padding, y.toFloat(), paint)
+        paint.color = previousColor
     }
 }

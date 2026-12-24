@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Chat
+import com.composables.icons.materialsymbols.outlined.Close
 import com.composables.icons.materialsymbols.outlined.Compare_arrows
 import com.composables.icons.materialsymbols.outlined.Deselect
 import com.composables.icons.materialsymbols.outlined.Expand_less
@@ -157,11 +158,14 @@ fun BaseContactSelector(
     leadingControl: @Composable (LazyItemScope.(IWeContact) -> Unit)? = null,
     trailingControl: @Composable (LazyItemScope.(IWeContact) -> Unit)? = null,
     /** true 时把承载弹窗扩成整屏，列表能用满屏幕高度。 */
-    fullScreen: Boolean = false,
+    fullScreen: Boolean = true,
     onItemClick: (IWeContact) -> Unit,
     onSelectAll: ((List<IWeContact>) -> Unit)? = null,
     onDeselectAll: ((List<IWeContact>) -> Unit)? = null,
     onInvertSelection: ((List<IWeContact>) -> Unit)? = null,
+    /** 多选时的已选条目，用于在列表上方显示可单点移除的已选胶囊。 */
+    selectedContacts: List<IWeContact> = emptyList(),
+    onRemoveSelected: ((IWeContact) -> Unit)? = null,
 ) {
     if (fullScreen) RequestFullScreenDialog()
 
@@ -302,7 +306,7 @@ fun BaseContactSelector(
 
     // 默认折叠：筛选胶囊/标签/排序/批量操作默认收起，只留搜索框与箭头，
     // 列表能多吃下十几行（用户反馈：小窗里只能看到几个人）。
-    var filtersExpanded by remember { mutableStateOf(false) }
+    var filtersExpanded by remember { mutableStateOf(true) }
 
     var sortMode by remember { mutableStateOf(SortMode.ALPHABETICAL) }
     var sortReversed by remember { mutableStateOf(false) }
@@ -533,6 +537,30 @@ fun BaseContactSelector(
                             },
                             contentDescription = if (filtersExpanded) "折叠筛选" else "展开筛选",
                         )
+                    }
+                }
+
+                if (selectedContacts.isNotEmpty() && onRemoveSelected != null) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(selectedContacts, key = { "chip_" + it.wxId }) { contact ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onRemoveSelected(contact) },
+                                label = { Text(contact.displayName) },
+                                trailingIcon = {
+                                    Icon(
+                                        MaterialSymbols.Outlined.Close,
+                                        contentDescription = "移除",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -782,6 +810,20 @@ fun BaseContactSelector(
                                         }
                                     )
                                 }
+                                onDeselectAll?.let { clearAll ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { clearAll(allContacts) },
+                                        label = { Text("清空已选") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = MaterialSymbols.Outlined.Deselect,
+                                                contentDescription = "清空已选",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -955,7 +997,7 @@ fun SingleContactSelector(
     title: String,
     contacts: List<IWeContact>,
     initialSelectedWxId: String?,
-    fullScreen: Boolean = false,
+    fullScreen: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -999,7 +1041,7 @@ fun ContactsSelector(
     contacts: List<IWeContact>,
     initialSelectedWxIds: Set<String>,
     /** true 时把承载弹窗扩成整屏（转发选择等需要浏览长列表的场景）。默认小窗，不影响既有调用方。 */
-    fullScreen: Boolean = false,
+    fullScreen: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
 ) {
@@ -1018,7 +1060,7 @@ fun ContactsSelector(
         onSearchQueryChange = { searchQuery = it },
         filteredContacts = filteredContacts,
         allContacts = contacts,
-        confirmButtonText = "确定 (".format(selectedWxIds.size),
+        confirmButtonText = "确定 (${selectedWxIds.size})",
         confirmButtonEnabled = true,
         onDismiss = onDismiss,
         onConfirm = { onConfirm(selectedWxIds) },
@@ -1056,6 +1098,12 @@ fun ContactsSelector(
             selectedWxIds = newSelection
         },
         fullScreen = fullScreen,
+        selectedContacts = remember(contacts, selectedWxIds) {
+            contacts.filter { it.wxId in selectedWxIds }
+        },
+        onRemoveSelected = { contact ->
+            selectedWxIds = selectedWxIds - contact.wxId
+        },
     )
 }
 
@@ -1095,8 +1143,38 @@ private fun sortContactsByDisplayName(contacts: List<IWeContact>): List<IWeConta
 /**
  * 在已排好序的列表上过滤。过滤保序, 所以结果与"先过滤再排序"完全一致。
  */
+private val searchTransliterator: Transliterator? by lazy {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        runCatching { Transliterator.getInstance("Han-Latin; Any-Latin; Latin-ASCII") }.getOrNull()
+    } else null
+}
+private val pinyinCache = ConcurrentHashMap<String, Pair<String, String>>()
+
+/** 返回 (全拼, 首字母)，仅对含中文的名字做转换，结果有限缓存。 */
+private fun pinyinKeys(name: String): Pair<String, String> {
+    pinyinCache[name]?.let { return it }
+    val transliterator = searchTransliterator ?: return "" to ""
+    val latin = synchronized(transliterator) { transliterator.transliterate(name) }
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z0-9]"), "")
+    val initials = latin.firstOrNull()?.toString().orEmpty()
+    // 首字母串：按原中文字符逐字转换取首字符，兼容「牛马群」-> nmq
+    val initialChars = StringBuilder()
+    for (ch in name) {
+        if (ch.isWhitespace() || ch in '\u0000'..'\u001f') continue
+        val c = synchronized(transliterator) { transliterator.transliterate(ch.toString()) }
+            .firstOrNull { it in 'a'..'z' || it in 'A'..'Z' }
+        if (c != null) initialChars.append(c.lowercaseChar())
+    }
+    val result = latin to initialChars.toString()
+    if (pinyinCache.size < 2000) pinyinCache[name] = result
+    return result
+}
+
 private fun filterSortedContacts(sorted: List<IWeContact>, query: String): List<IWeContact> {
-    if (query.isEmpty()) return sorted
+    val q = query.trim()
+    if (q.isEmpty()) return sorted
+    val lowerQ = q.lowercase(Locale.ROOT)
     return sorted.filter { contact ->
         contact.displayName.contains(query, ignoreCase = true) ||
                 contact.nickname.contains(query, ignoreCase = true) ||
@@ -1105,6 +1183,10 @@ private fun filterSortedContacts(sorted: List<IWeContact>, query: String): List<
                 // 用户常按这两项搜索；备注可能不在 displayName 里（历史数据 / 仅有 nickname 的模型），
                 // 单独匹配一次更稳。
                 contact.remarkName.contains(query, ignoreCase = true) ||
-                (contact is WeContact && contact.customWxId.contains(query, ignoreCase = true))
+                (contact is WeContact && contact.customWxId.contains(query, ignoreCase = true)) ||
+                runCatching {
+                    val (latin, initials) = pinyinKeys(contact.displayName)
+                    latin.contains(lowerQ) || initials.startsWith(lowerQ)
+                }.getOrDefault(false)
     }
 }
