@@ -1,3 +1,5 @@
+@file:OptIn(org.luckypray.dexkit.annotations.DexKitExperimentalApi::class)
+
 package com.Johnny.wcx.features.items.system
 
 import android.content.Context
@@ -9,6 +11,10 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
+import com.Johnny.wcx.preferences.WePrefs
+import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.matchers.MethodMatcher
+import org.luckypray.dexkit.wrap.DexMethod
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.TextButton
@@ -51,10 +57,28 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
 
     private const val TAG = "ForceTabletMode"
 
-    /** 「是否平板」判断：8.0.80 → com.tencent.mm.ui.k9#a()Z。 */
+    /**
+     * 「是否平板」判断（单参 + 返回 boolean）：
+     * - 8.0.78+ 优先用 inTabletEnv 日志串（Lenovo 白名单移到了无参机型判断里）；
+     * - 旧版回落 Lenovo TB-9707F 白名单。
+     * 用 anyOf 拆成两个独立匹配器，避免两个串 AND 导致恒不命中。
+     */
     private val methodIsTablet by dexMethod(allowFailure = true) {
         matcher {
-            usingEqStrings("Lenovo TB-9707F")
+            paramCount(1)
+            returnType(Boolean::class.javaPrimitiveType!!)
+            anyOf(
+                MethodMatcher().apply { usingStrings("inTabletEnv, no tablet condition matched, return false") },
+                MethodMatcher().apply { usingStrings("Lenovo TB-9707F") },
+            )
+        }
+    }
+
+    /** 8.0.81 起多个登录页引用 loginAsOtherDeviceBtn，先用 aspad 串消歧。 */
+    private val methodLoginAsOtherDeviceByPad by dexMethod(allowFailure = true) {
+        matcher {
+            returnType(Void.TYPE)
+            usingStrings("loginAsOtherDeviceBtn", "aspad")
         }
     }
 
@@ -64,6 +88,10 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
             usingEqStrings("loginAsOtherDeviceBtn")
         }
     }
+
+    /** 8.0.80+ 外层无参布尔入口（直接返回缓存的判断结果），由 [resolveDex] 写入。 */
+    private const val PREF_TABLET_ENTRY_DESCRIPTOR = "force_tablet_entry_descriptor"
+    private const val CHAT_VOICE_STACK = "com.tencent.mm.pluginsdk.ui.chat."
 
     private const val LOGIN_HISTORY_UI = "com.tencent.mm.plugin.account.ui.LoginHistoryUI"
 
@@ -83,6 +111,34 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
     /** 找不到资源 id 时的文本兜底关键字。 */
     private val TEXT_KEYWORDS = arrayOf("其他设备", "其它设备", "平板", "other device", "pad")
 
+    /**
+     * 8.0.80 起外层直接返回已缓存的判断结果，只钩内层可能被绕过；
+     * 借 DexKit 调用关系找「同类无参布尔 caller」并缓存其 descriptor。
+     */
+    override fun resolveDex(dexKit: DexKitBridge) {
+        runCatching {
+            val check = findTabletCheck(dexKit, "inTabletEnv, no tablet condition matched, return false")
+                ?: findTabletCheck(dexKit, "Lenovo TB-9707F")
+                ?: return@runCatching
+            val entry = check.callers.singleOrNull {
+                it.className == check.className && it.paramCount == 0 && it.returnTypeName == "boolean"
+            } ?: return@runCatching
+            WePrefs.default.putString(PREF_TABLET_ENTRY_DESCRIPTOR, entry.descriptor)
+            WeLogger.i(TAG, "已缓存平板判断外层入口：${entry.descriptor}")
+        }.onFailure { WeLogger.w(TAG, "解析平板判断外层入口失败", it) }
+    }
+
+    private fun findTabletCheck(
+        dexKit: DexKitBridge,
+        marker: String,
+    ) = dexKit.findMethod {
+        matcher {
+            paramCount(1)
+            returnType(Boolean::class.javaPrimitiveType!!)
+            usingStrings(marker)
+        }
+    }.singleOrNull()
+
     override fun onEnable() {
         hookIsTablet()
         hookLoginAsOtherDeviceButton()
@@ -90,7 +146,10 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
         hookLoginHistoryUi()
     }
 
-    /** 只改「返回 boolean」的方法，避免对同名非判断方法（如 getInstance）造成 ClassCastException。 */
+    /**
+     * 只改「返回 boolean」的方法，避免对同名非判断方法（如 getInstance）造成 ClassCastException。
+     * 聊天页语音布局例外：调用栈落在 pluginsdk.ui.chat.* 时保持原判断，避免长按发送语音布局错乱。
+     */
     private fun hookIsTablet() {
         if (methodIsTablet.isPlaceholder) {
             WeLogger.w(TAG, "设备型号判断锚点未解析（微信版本变化），跳过")
@@ -100,27 +159,53 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
             methodIsTablet.hookBefore {
                 val target = method as? java.lang.reflect.Method ?: return@hookBefore
                 val type = target.returnType
-                if (type == Boolean::class.javaPrimitiveType || type == java.lang.Boolean::class.java) {
-                    result = true
-                }
+                if (type != Boolean::class.javaPrimitiveType && type != java.lang.Boolean::class.java) return@hookBefore
+                if (inChatVoiceStack()) return@hookBefore
+                result = true
             }
         }.onFailure { WeLogger.e(TAG, "hook 设备型号判断失败", it) }
+
+        runCatching {
+            val descriptor = WePrefs.getString(PREF_TABLET_ENTRY_DESCRIPTOR).orEmpty()
+            if (descriptor.isEmpty()) return@runCatching
+            val entry = DexMethod(descriptor).getMethodInstance(ClassLoaders.HOST)
+            XposedBridge.hookMethod(entry, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                    val type = entry.returnType
+                    if (type != Boolean::class.javaPrimitiveType && type != java.lang.Boolean::class.java) return
+                    if (inChatVoiceStack()) return
+                    param.result = true
+                }
+            })
+            WeLogger.i(TAG, "已 hook 平板判断外层入口")
+        }.onFailure {
+            WeLogger.w(TAG, "hook 平板判断外层入口失败，清理缓存", it)
+            runCatching { WePrefs.remove(PREF_TABLET_ENTRY_DESCRIPTOR) }
+        }
     }
+
+    private fun inChatVoiceStack(): Boolean =
+        Throwable().stackTrace.any { it.className.startsWith(CHAT_VOICE_STACK) }
 
     /**
      * 8.0.80 这个方法拿到的是整页根 View，不是按钮本身，所以在 after 里从根 View 往下找。
      */
     private fun hookLoginAsOtherDeviceButton() {
-        if (methodLoginAsOtherDevice.isPlaceholder) {
+        val candidates = listOf(methodLoginAsOtherDeviceByPad, methodLoginAsOtherDevice)
+            .filterNot { it.isPlaceholder }
+            .distinctBy { it.method }
+        if (candidates.isEmpty()) {
             WeLogger.w(TAG, "「作为其他设备登录」锚点未解析，跳过按钮显示")
             return
         }
-        runCatching {
-            methodLoginAsOtherDevice.hookAfter {
-                val root = args.firstOrNull { it is View } as? View ?: return@hookAfter
-                revealOtherDeviceLogin(root)
-            }
-        }.onFailure { WeLogger.e(TAG, "hook 其他设备登录按钮失败", it) }
+        candidates.forEach { delegate ->
+            runCatching {
+                delegate.hookAfter {
+                    val root = args.firstOrNull { it is View } as? View ?: return@hookAfter
+                    revealOtherDeviceLogin(root)
+                }
+            }.onFailure { WeLogger.e(TAG, "hook 其他设备登录按钮失败", it) }
+        }
     }
 
     /** 进「登录设备」页后再兜一遍：有些版本按钮是在 initView 之后才被隐藏的。 */

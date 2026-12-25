@@ -3,7 +3,6 @@ package h.Hchat.hooks.items.tablet
 import android.content.Context
 import android.content.SharedPreferences
 import android.view.View
-import android.widget.Button
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import h.Hchat.hooks.core.BaseFeature
@@ -39,7 +38,12 @@ class WeChatTabletFeature : BaseFeature() {
         private const val CACHE_PREFS = "Hchat_wechat_tablet_cache"
         private const val CACHE_KEY = "cache_key"
         private const val CACHE_PAD_METHOD = "pad_method"
+        private const val CACHE_PAD_ENTRY_METHOD = "pad_entry_method"
         private const val CACHE_LOGIN_BUTTON_METHOD = "login_button_method"
+        private const val CACHE_LOGIN_BUTTON_PAD_METHOD = "login_button_method_aspad"
+        private const val PAD_MARKER_NEW = "inTabletEnv, no tablet condition matched, return false"
+        private const val PAD_MARKER_LEGACY = "Lenovo TB-9707F"
+        private const val ID_LOGIN_AS_OTHER_DEVICE = "loginAsOtherDeviceBtn"
         private val padHookedLoaders = HashSet<String>()
         private val loginButtonHookedLoaders = HashSet<String>()
 
@@ -57,28 +61,20 @@ class WeChatTabletFeature : BaseFeature() {
             val cache = HchatStorage.preferences(context, CACHE_PREFS)
             val runtimeKey = cacheKey(context, classLoader)
             val padAlreadyHooked = isPadHooked(classLoader)
-            val padMethod = if (padAlreadyHooked) null else {
-                findMethod(context, cache, runtimeKey, dexKit, classLoader, CACHE_PAD_METHOD, "Lenovo TB-9707F")
+            val padMethods = if (padAlreadyHooked) emptyList() else {
+                findPadMethods(context, cache, runtimeKey, dexKit, classLoader)
             }
-            if (!padAlreadyHooked && padMethod == null) {
+            if (!padAlreadyHooked && padMethods.isEmpty()) {
                 HLog.e("$TAG 安装失败: 未定位平板检测方法")
                 return
             }
-            if (padMethod != null) hookPadCheck(padMethod, classLoader)
+            padMethods.forEach { hookPadCheck(it, classLoader) }
             if (!isLoginButtonHooked(classLoader)) {
-                val loginButtonMethod = findMethod(
-                    context,
-                    cache,
-                    runtimeKey,
-                    dexKit,
-                    classLoader,
-                    CACHE_LOGIN_BUTTON_METHOD,
-                    "loginAsOtherDeviceBtn"
-                )
-                if (loginButtonMethod != null) {
-                    hookLoginButton(loginButtonMethod, classLoader)
-                    saveCachedDescriptor(cache, runtimeKey, CACHE_LOGIN_BUTTON_METHOD, loginButtonMethod)
-                }
+                findLoginButtonMethods(context, cache, runtimeKey, dexKit, classLoader)
+                    .forEach { method ->
+                        hookLoginButton(method, classLoader)
+                        saveCachedDescriptor(cache, runtimeKey, CACHE_LOGIN_BUTTON_METHOD, method)
+                    }
             }
         }
 
@@ -90,49 +86,136 @@ class WeChatTabletFeature : BaseFeature() {
             val runtimeKey = cacheKey(context, classLoader)
             var padReady = isPadHooked(classLoader)
             if (!padReady) {
-                val padMethod = loadCachedMethod(cache, runtimeKey, classLoader, CACHE_PAD_METHOD)
-                    ?: return false
-                hookPadCheck(padMethod, classLoader)
-                saveCachedDescriptor(cache, runtimeKey, CACHE_PAD_METHOD, padMethod)
+                val padMethods = loadCachedMethods(cache, runtimeKey, classLoader, CACHE_PAD_METHOD, CACHE_PAD_ENTRY_METHOD)
+                if (padMethods.isEmpty()) return false
+                padMethods.forEach { method ->
+                    hookPadCheck(method, classLoader)
+                    val cacheName = if (method.parameterTypes.isEmpty()) CACHE_PAD_ENTRY_METHOD else CACHE_PAD_METHOD
+                    saveCachedDescriptor(cache, runtimeKey, cacheName, method)
+                }
                 padReady = isPadHooked(classLoader)
             }
             if (!isLoginButtonHooked(classLoader)) {
-                loadCachedMethod(cache, runtimeKey, classLoader, CACHE_LOGIN_BUTTON_METHOD)?.let {
-                    hookLoginButton(it, classLoader)
-                    saveCachedDescriptor(cache, runtimeKey, CACHE_LOGIN_BUTTON_METHOD, it)
-                }
+                loadCachedMethods(cache, runtimeKey, classLoader, CACHE_LOGIN_BUTTON_PAD_METHOD, CACHE_LOGIN_BUTTON_METHOD)
+                    .forEach { method ->
+                        hookLoginButton(method, classLoader)
+                        saveCachedDescriptor(cache, runtimeKey, CACHE_LOGIN_BUTTON_METHOD, method)
+                    }
             }
             return padReady
         }
 
+        /** 只改返回 boolean 的方法；聊天页语音布局调用栈保持原判断。 */
         private fun hookPadCheck(method: Method, fallbackClassLoader: ClassLoader) {
             val key = hookKey(method, fallbackClassLoader)
             synchronized(WeChatTabletFeature::class.java) {
                 if (padHookedLoaders.contains(key)) return
                 HookRegistry.get().hook(method, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        param.result = Throwable().stackTrace.none {
-                            it.className.contains(CHAT_VOICE_STACK)
-                        }
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val type = method.returnType
+                        if (type != Boolean::class.javaPrimitiveType && type != java.lang.Boolean::class.java) return
+                        if (Throwable().stackTrace.any { it.className.startsWith(CHAT_VOICE_STACK) }) return
+                        param.result = true
                     }
                 })
                 padHookedLoaders.add(key)
             }
         }
 
+        /** 8.0.80+ 首参是根 View，不是 Button；按资源名找按钮再显示。 */
         private fun hookLoginButton(method: Method, fallbackClassLoader: ClassLoader) {
             val key = hookKey(method, fallbackClassLoader)
             synchronized(WeChatTabletFeature::class.java) {
                 if (loginButtonHookedLoaders.contains(key)) return
                 HookRegistry.get().hook(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
-                        val button = param.args?.firstOrNull() as? Button ?: return
-                        if (button.visibility != View.VISIBLE) button.visibility = View.VISIBLE
+                        val root = param.args?.firstOrNull() as? View ?: return
+                        val res = runCatching { root.context.resources }.getOrNull() ?: return
+                        val id = runCatching {
+                            res.getIdentifier(ID_LOGIN_AS_OTHER_DEVICE, "id", root.context.packageName)
+                        }.getOrDefault(0)
+                        val target = if (id != 0) runCatching { root.findViewById<View>(id) }.getOrNull() else root
+                        if (target != null && target.visibility != View.VISIBLE) target.visibility = View.VISIBLE
                     }
                 })
                 loginButtonHookedLoaders.add(key)
             }
         }
+
+        private fun findPadMethods(
+            context: Context,
+            cache: SharedPreferences,
+            runtimeKey: String,
+            dexKit: org.luckypray.dexkit.DexKitBridge,
+            classLoader: ClassLoader
+        ): List<Method> {
+            val cached = loadCachedMethods(cache, runtimeKey, classLoader, CACHE_PAD_METHOD, CACHE_PAD_ENTRY_METHOD)
+            if (cached.isNotEmpty()) return cached
+            val result = runCatching {
+                val check = listOf(PAD_MARKER_NEW, PAD_MARKER_LEGACY).firstNotNullOfOrNull { marker ->
+                    dexKit.findMethod(FindMethod().apply {
+                        matcher(MethodMatcher().apply {
+                            paramCount(1)
+                            returnType(Boolean::class.javaPrimitiveType!!)
+                            usingStrings(marker)
+                        })
+                    }).singleOrNull()
+                } ?: return@runCatching emptyList()
+                val entry = check.callers.singleOrNull {
+                    it.className == check.className && it.paramCount == 0 && it.returnTypeName == "boolean"
+                }
+                listOfNotNull(
+                    check.getMethodInstance(classLoader),
+                    entry?.getMethodInstance(classLoader)
+                )
+            }.getOrElse {
+                HLog.e("$TAG 定位平板检测方法失败", it)
+                emptyList()
+            }
+            if (result.isNotEmpty()) {
+                result.forEach { method ->
+                    val cacheName = if (method.parameterTypes.isEmpty()) CACHE_PAD_ENTRY_METHOD else CACHE_PAD_METHOD
+                    saveCachedDescriptor(cache, runtimeKey, cacheName, method)
+                }
+            } else {
+                HLog.e("$TAG 未命中平板检测方法 pkg=${context.packageName}")
+            }
+            return result
+        }
+
+        private fun findLoginButtonMethods(
+            context: Context,
+            cache: SharedPreferences,
+            runtimeKey: String,
+            dexKit: org.luckypray.dexkit.DexKitBridge,
+            classLoader: ClassLoader
+        ): List<Method> {
+            val cached = loadCachedMethods(cache, runtimeKey, classLoader, CACHE_LOGIN_BUTTON_PAD_METHOD, CACHE_LOGIN_BUTTON_METHOD)
+            if (cached.isNotEmpty()) return cached
+            val result = runCatching {
+                val candidates = dexKit.findMethod(FindMethod().apply {
+                    matcher(MethodMatcher().apply {
+                        returnType(Void.TYPE)
+                        usingStrings(ID_LOGIN_AS_OTHER_DEVICE)
+                    })
+                }).filter { it.paramTypeNames.firstOrNull() == View::class.java.name }
+                val chosen = if (candidates.size <= 1) candidates
+                else candidates.filter { "aspad" in it.usingStrings }
+                chosen.mapNotNull { runCatching { it.getMethodInstance(classLoader) }.getOrNull() }
+            }.getOrElse {
+                HLog.e("$TAG 定位登录按钮方法失败", it)
+                emptyList()
+            }
+            if (result.isEmpty()) HLog.e("$TAG 未命中登录按钮方法 pkg=${context.packageName}")
+            return result
+        }
+
+        private fun loadCachedMethods(
+            cache: SharedPreferences,
+            runtimeKey: String,
+            classLoader: ClassLoader,
+            vararg cacheNames: String
+        ): List<Method> = cacheNames.mapNotNull { loadCachedMethod(cache, runtimeKey, classLoader, it) }
 
         private fun isPadHooked(classLoader: ClassLoader): Boolean {
             return synchronized(WeChatTabletFeature::class.java) {
@@ -166,42 +249,6 @@ class WeChatTabletFeature : BaseFeature() {
                 info.patchId,
                 info.sourceLastModified.toString()
             ).joinToString("|")
-        }
-
-        private fun findMethod(
-            context: Context,
-            cache: SharedPreferences,
-            runtimeKey: String,
-            dexKit: org.luckypray.dexkit.DexKitBridge,
-            classLoader: ClassLoader,
-            cacheName: String,
-            vararg strings: String
-        ): Method? {
-            loadCachedMethod(cache, runtimeKey, classLoader, cacheName)?.let { return it }
-            val found = runCatching {
-                val methodData = dexKit.findMethod(
-                    FindMethod().apply {
-                        matcher(MethodMatcher().apply {
-                            usingStrings(strings.toList())
-                        })
-                    }
-                ).firstOrNull() ?: return@runCatching null
-                saveCachedMethod(cache, runtimeKey, cacheName, methodData.descriptor)
-                methodData.getMethodInstance(classLoader)
-            }.getOrElse {
-                HLog.e("$TAG 定位失败: ${strings.joinToString()} ${it.message}", it)
-                null
-            }
-            if (found == null) {
-                runCatching {
-                    cache.edit()
-                        .putString(CACHE_KEY, runtimeKey)
-                        .remove(cacheName)
-                        .apply()
-                }
-                HLog.e("$TAG 未命中方法: ${strings.joinToString()} pkg=${context.packageName}")
-            }
-            return found
         }
 
         private fun loadCachedMethod(
