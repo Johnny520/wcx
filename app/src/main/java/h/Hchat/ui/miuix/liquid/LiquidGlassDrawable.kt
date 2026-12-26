@@ -21,8 +21,13 @@ import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.ImageView
 import androidx.annotation.RequiresApi
 import java.lang.ref.WeakReference
@@ -244,9 +249,107 @@ internal object ChatWallpaperBlurCache {
     }
 }
 
+internal object LiquidGlassBackdropCapturer {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val blurWorkerHandler: Handler by lazy {
+        val thread = HandlerThread("HchatLiquidGlassBlur").apply {
+            isDaemon = true
+            start()
+        }
+        Handler(thread.looper)
+    }
+
+    /**
+     * Captures the real GPU framebuffer behind [targetScreenRect] via [PixelCopy] on Android 8+
+     * (handling `HARDWARE` bitmaps and Compose `RuntimeShader` layers that crash software
+     * `View.draw(Canvas)`), runs the 3-pass Gaussian approximation blur off the UI thread, and
+     * delivers the ready bitmap on the main thread.
+     */
+    fun captureAsync(
+        sourceWindow: Window?,
+        sourceRoot: View?,
+        targetScreenRect: Rect,
+        blurRadiusDp: Int,
+        isDark: Boolean,
+        scale: Float = 0.25f,
+        onReady: (Bitmap?) -> Unit
+    ) {
+        val reqW = targetScreenRect.width()
+        val reqH = targetScreenRect.height()
+        if (reqW <= 0 || reqH <= 0) {
+            onReady(null)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= 26 && sourceWindow != null) {
+            val decor = runCatching { sourceWindow.peekDecorView() }.getOrNull()
+            if (decor != null && decor.isAttachedToWindow && decor.width > 0 && decor.height > 0) {
+                val decorLoc = IntArray(2)
+                decor.getLocationOnScreen(decorLoc)
+                val srcLeft = (targetScreenRect.left - decorLoc[0]).coerceIn(0, decor.width - 1)
+                val srcTop = (targetScreenRect.top - decorLoc[1]).coerceIn(0, decor.height - 1)
+                val srcRight = (targetScreenRect.right - decorLoc[0]).coerceIn(srcLeft + 1, decor.width)
+                val srcBottom = (targetScreenRect.bottom - decorLoc[1]).coerceIn(srcTop + 1, decor.height)
+                val srcRect = Rect(srcLeft, srcTop, srcRight, srcBottom)
+                if (srcRect.width() > 4 && srcRect.height() > 4) {
+                    val bw = (srcRect.width() * scale).roundToInt().coerceIn(8, 512)
+                    val bh = (srcRect.height() * scale).roundToInt().coerceIn(8, 512)
+                    val bmp = try {
+                        Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (bmp != null) {
+                        val density = decor.resources.displayMetrics.density
+                        val blurPx = if (blurRadiusDp > 0) {
+                            (blurRadiusDp * density * scale * 1.15f).roundToInt().coerceIn(4, 28)
+                        } else {
+                            0
+                        }
+                        val fallbackRootRef = sourceRoot?.let(::WeakReference)
+                        val started = try {
+                            PixelCopy.request(
+                                sourceWindow,
+                                srcRect,
+                                bmp,
+                                { copyResult ->
+                                    if (copyResult == PixelCopy.SUCCESS) {
+                                        if (blurPx > 0) {
+                                            runCatching { fastBoxBlurInPlace(bmp, blurPx, passes = 3) }
+                                        }
+                                        mainHandler.post { onReady(bmp) }
+                                    } else {
+                                        bmp.recycle()
+                                        mainHandler.post {
+                                            val fallback = fallbackRootRef?.get()?.let { root ->
+                                                captureBlurredWindowBackdrop(root, targetScreenRect, blurRadiusDp, isDark, scale)
+                                            }
+                                            onReady(fallback)
+                                        }
+                                    }
+                                },
+                                blurWorkerHandler
+                            )
+                            true
+                        } catch (_: Throwable) {
+                            bmp.recycle()
+                            false
+                        }
+                        if (started) return
+                    }
+                }
+            }
+        }
+
+        val fallback = sourceRoot?.let { root ->
+            captureBlurredWindowBackdrop(root, targetScreenRect, blurRadiusDp, isDark, scale)
+        }
+        onReady(fallback)
+    }
+}
+
 /**
- * Captures a one-shot cropped & blurred bitmap of [sourceRoot] behind [targetScreenRect]
- * for floating popup surfaces (such as the long-press context menu).
+ * Software fallback capture for API < 26 or when a backing Window surface is unavailable.
  */
 internal fun captureBlurredWindowBackdrop(
     sourceRoot: View,
@@ -286,9 +389,13 @@ internal fun captureBlurredWindowBackdrop(
     }
 
     val density = sourceRoot.resources.displayMetrics.density
-    val blurPx = (blurRadiusDp * density * scale * 0.9f).roundToInt().coerceIn(0, 28)
+    val blurPx = if (blurRadiusDp > 0) {
+        (blurRadiusDp * density * scale * 1.15f).roundToInt().coerceIn(4, 28)
+    } else {
+        0
+    }
     if (blurPx > 0) {
-        fastBoxBlurInPlace(bmp, blurPx)
+        fastBoxBlurInPlace(bmp, blurPx, passes = 3)
     }
     return bmp
 }
@@ -309,7 +416,8 @@ internal class LiquidGlassDrawable(
     private val style: LiquidGlassDrawableStyle,
     private val density: Float,
     private val staticBackdrop: Bitmap? = null,
-    private val contentPadding: Rect? = null
+    private val contentPadding: Rect? = null,
+    private val insetPx: Rect? = null
 ) : Drawable() {
 
     private val rectF = RectF()
@@ -356,8 +464,12 @@ internal class LiquidGlassDrawable(
 
     override fun getOutline(outline: Outline) {
         val b = bounds
-        val w = b.width()
-        val h = b.height()
+        val inL = insetPx?.left ?: 0
+        val inT = insetPx?.top ?: 0
+        val inR = insetPx?.right ?: 0
+        val inB = insetPx?.bottom ?: 0
+        val w = b.width() - inL - inR
+        val h = b.height() - inT - inB
         if (w <= 0 || h <= 0) {
             outline.setEmpty()
             return
@@ -368,10 +480,10 @@ internal class LiquidGlassDrawable(
             (style.topLeftRadiusDp + style.topRightRadiusDp + style.bottomRightRadiusDp + style.bottomLeftRadiusDp) * 0.25f * density,
             maxR
         )
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (inL == 0 && inT == 0 && Build.VERSION.SDK_INT >= 30) {
             outline.setPath(clipPath)
         } else {
-            outline.setRoundRect(0, 0, w, h, avgR)
+            outline.setRoundRect(inL, inT, inL + w, inT + h, avgR)
         }
         // Keep outline alpha near opaque so Android's hardware shadow caster renders a crisp soft drop shadow.
         outline.alpha = 0.92f
@@ -379,14 +491,18 @@ internal class LiquidGlassDrawable(
 
     override fun draw(canvas: Canvas) {
         val b = bounds
-        val w = b.width()
-        val h = b.height()
+        val inL = insetPx?.left ?: 0
+        val inT = insetPx?.top ?: 0
+        val inR = insetPx?.right ?: 0
+        val inB = insetPx?.bottom ?: 0
+        val w = b.width() - inL - inR
+        val h = b.height() - inT - inB
         if (w <= 0 || h <= 0) return
 
         ensureGeometryAndGradients(w, h)
 
         val save = canvas.save()
-        canvas.translate(b.left.toFloat(), b.top.toFloat())
+        canvas.translate((b.left + inL).toFloat(), (b.top + inT).toFloat())
 
         // 1) Blurred, vibrancy-boosted & AGSL-refracted backdrop.
         if (style.glassEnabled) {
@@ -788,7 +904,7 @@ internal class LiquidGlassDrawable(
  * Fast 2-pass separable box blur approximating Gaussian blur on small downscaled bitmaps
  * (`0.25x` scale). Runs in < 2ms on any Android version without allocating extra RenderContexts.
  */
-internal fun fastBoxBlurInPlace(bitmap: Bitmap, radius: Int) {
+internal fun fastBoxBlurInPlace(bitmap: Bitmap, radius: Int, passes: Int = 2) {
     val r = radius.coerceIn(1, 28)
     val w = bitmap.width
     val h = bitmap.height
@@ -797,7 +913,7 @@ internal fun fastBoxBlurInPlace(bitmap: Bitmap, radius: Int) {
     val temp = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-    repeat(2) {
+    repeat(passes.coerceIn(1, 4)) {
         boxBlurHorizontal(pixels, temp, w, h, r)
         boxBlurVertical(temp, pixels, w, h, r)
     }

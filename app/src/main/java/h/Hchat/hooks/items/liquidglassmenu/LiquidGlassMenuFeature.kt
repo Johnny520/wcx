@@ -1,6 +1,8 @@
 package h.Hchat.hooks.items.liquidglassmenu
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -12,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.Window
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -24,9 +27,9 @@ import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.ui.miuix.liquid.LiquidGlassBackdropCapturer
 import h.Hchat.ui.miuix.liquid.LiquidGlassDrawable
 import h.Hchat.ui.miuix.liquid.LiquidGlassDrawableStyle
-import h.Hchat.ui.miuix.liquid.captureBlurredWindowBackdrop
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import org.luckypray.dexkit.query.FindMethod
@@ -101,14 +104,16 @@ private class LiquidGlassMenuController(
         val showingPopups = collectShowingPopups(popupMenu)
         if (showingPopups.isEmpty()) return
         val sourceRoot = resolveBackdropSourceRoot(popupMenu, showingPopups)
+        val sourceWindow = resolveBackdropSourceWindow(sourceRoot)
         showingPopups.forEach { entry ->
-            stylePopupWindow(entry.popupWindow, entry.isListPopup, sourceRoot, config)
+            stylePopupWindow(entry.popupWindow, entry.isListPopup, sourceWindow, sourceRoot, config)
         }
     }
 
     private fun stylePopupWindow(
         popupWindow: PopupWindow,
         isListPopup: Boolean,
+        sourceWindow: Window?,
         sourceRoot: View?,
         config: LiquidGlassMenuConfig
     ) {
@@ -134,13 +139,15 @@ private class LiquidGlassMenuController(
             targetCard.paddingRight,
             targetCard.paddingBottom
         )
-        val style = buildMenuGlassStyle(config, useDarkGlass)
+        // Use a legible high-frost fallback until the async GPU backdrop finishes (or if blur is disabled),
+        // so sharp underlying chat rows never bleed through and clash with menu labels.
+        val fallbackStyle = buildMenuGlassStyle(config, useDarkGlass, hasBackdrop = false)
         val cornerPx = config.cornerRadius * density
 
         applyRoundedOutline(targetCard, cornerPx)
         targetCard.background = LiquidGlassDrawable(
             hostViewRef = null,
-            style = style.copy(glassEnabled = false),
+            style = fallbackStyle,
             density = density,
             staticBackdrop = null,
             contentPadding = preservedPadding
@@ -153,46 +160,55 @@ private class LiquidGlassMenuController(
         )
         targetCard.invalidate()
 
-        if (!config.glassEnabled || sourceRoot == null) return
+        if (!config.glassEnabled || (sourceWindow == null && sourceRoot == null)) return
 
         val cardRef = WeakReference(targetCard)
-        val rootRef = WeakReference(sourceRoot)
+        val windowRef = sourceWindow?.let(::WeakReference)
+        val rootRef = sourceRoot?.let(::WeakReference)
         var captured = false
 
         fun captureAndApply() {
             if (captured) return
             val card = cardRef.get() ?: return
-            val root = rootRef.get() ?: return
             if (!card.isAttachedToWindow || card.width <= 0 || card.height <= 0) return
-            if (root.width <= 0 || root.height <= 0) return
+            val win = windowRef?.get()
+            val root = rootRef?.get()
+            if (win == null && (root == null || root.width <= 0 || root.height <= 0)) return
             captured = true
 
             val loc = IntArray(2)
             card.getLocationOnScreen(loc)
             val cardRect = Rect(loc[0], loc[1], loc[0] + card.width, loc[1] + card.height)
-            val backdrop = captureBlurredWindowBackdrop(
+            LiquidGlassBackdropCapturer.captureAsync(
+                sourceWindow = win,
                 sourceRoot = root,
                 targetScreenRect = cardRect,
                 blurRadiusDp = config.blurRadius,
                 isDark = useDarkGlass
-            )
-            val glassDrawable = LiquidGlassDrawable(
-                hostViewRef = null,
-                style = style,
-                density = density,
-                staticBackdrop = backdrop,
-                contentPadding = preservedPadding
-            )
-            card.background = glassDrawable
-            card.setPadding(
-                preservedPadding.left,
-                preservedPadding.top,
-                preservedPadding.right,
-                preservedPadding.bottom
-            )
-            card.invalidate()
-            if (backdrop != null) {
-                attachBitmapCleanup(card, backdrop)
+            ) { backdrop ->
+                if (backdrop == null) return@captureAsync
+                val currentCard = cardRef.get()
+                if (currentCard == null || !currentCard.isAttachedToWindow) {
+                    if (!backdrop.isRecycled) backdrop.recycle()
+                    return@captureAsync
+                }
+                val glassStyle = buildMenuGlassStyle(config, useDarkGlass, hasBackdrop = true)
+                val glassDrawable = LiquidGlassDrawable(
+                    hostViewRef = null,
+                    style = glassStyle,
+                    density = density,
+                    staticBackdrop = backdrop,
+                    contentPadding = preservedPadding
+                )
+                currentCard.background = glassDrawable
+                currentCard.setPadding(
+                    preservedPadding.left,
+                    preservedPadding.top,
+                    preservedPadding.right,
+                    preservedPadding.bottom
+                )
+                currentCard.invalidate()
+                attachBitmapCleanup(currentCard, backdrop)
             }
         }
 
@@ -374,29 +390,50 @@ private class LiquidGlassMenuController(
 
     private fun buildMenuGlassStyle(
         config: LiquidGlassMenuConfig,
-        useDarkGlass: Boolean
+        useDarkGlass: Boolean,
+        hasBackdrop: Boolean
     ): LiquidGlassDrawableStyle {
         val alphaFactor = config.glassAlpha / 100f
         fun argb(alpha: Float, r: Int, g: Int, b: Int): Int {
             return Color.argb((alpha.coerceIn(0f, 1f) * 255f).roundToInt(), r, g, b)
         }
         val t = alphaFactor.coerceIn(0.05f, 1f)
-        val (topColor, midColor, bottomColor) = if (useDarkGlass) {
-            Triple(
-                argb((t * 0.90f + 0.16f).coerceIn(0.22f, 0.90f), 50, 54, 64),
-                argb((t * 0.68f + 0.10f).coerceIn(0.15f, 0.82f), 26, 28, 34),
-                argb((t * 0.80f + 0.12f).coerceIn(0.18f, 0.86f), 38, 42, 50)
-            )
+        val (topColor, midColor, bottomColor) = if (hasBackdrop) {
+            // With a real GPU-blurred backdrop, use balanced translucent frosted milk/smoked glass
+            // so the blurred background + AGSL curved-rim refraction shine through while text stays crisp.
+            if (useDarkGlass) {
+                Triple(
+                    argb((t * 0.44f + 0.48f).coerceIn(0.46f, 0.88f), 46, 50, 60),
+                    argb((t * 0.38f + 0.36f).coerceIn(0.36f, 0.80f), 26, 28, 34),
+                    argb((t * 0.42f + 0.42f).coerceIn(0.40f, 0.84f), 36, 40, 48)
+                )
+            } else {
+                Triple(
+                    argb((t * 0.42f + 0.50f).coerceIn(0.48f, 0.88f), 255, 255, 255),
+                    argb((t * 0.36f + 0.38f).coerceIn(0.36f, 0.80f), 242, 246, 253),
+                    argb((t * 0.40f + 0.44f).coerceIn(0.42f, 0.84f), 250, 252, 255)
+                )
+            }
         } else {
-            Triple(
-                argb((t * 0.88f + 0.14f).coerceIn(0.20f, 0.90f), 255, 255, 255),
-                argb((t * 0.58f + 0.08f).coerceIn(0.12f, 0.82f), 238, 243, 252),
-                argb((t * 0.74f + 0.10f).coerceIn(0.16f, 0.86f), 248, 251, 255)
-            )
+            // Clean frosted fallback (before async PixelCopy completes or when blur is off):
+            // high enough opacity that sharp unblurred rows underneath never clash with menu labels.
+            if (useDarkGlass) {
+                Triple(
+                    argb((t * 0.14f + 0.82f).coerceIn(0.80f, 0.94f), 44, 48, 56),
+                    argb((t * 0.14f + 0.78f).coerceIn(0.76f, 0.92f), 28, 30, 36),
+                    argb((t * 0.14f + 0.80f).coerceIn(0.78f, 0.93f), 36, 40, 48)
+                )
+            } else {
+                Triple(
+                    argb((t * 0.12f + 0.86f).coerceIn(0.84f, 0.95f), 255, 255, 255),
+                    argb((t * 0.12f + 0.82f).coerceIn(0.80f, 0.93f), 244, 247, 252),
+                    argb((t * 0.12f + 0.84f).coerceIn(0.82f, 0.94f), 250, 252, 255)
+                )
+            }
         }
         val r = config.cornerRadius.toFloat()
         return LiquidGlassDrawableStyle(
-            glassEnabled = config.glassEnabled,
+            glassEnabled = config.glassEnabled && hasBackdrop,
             isDark = useDarkGlass,
             blurRadiusDp = config.blurRadius,
             glassAlpha = config.glassAlpha,
@@ -478,6 +515,22 @@ private class LiquidGlassMenuController(
             return activityDecor
         }
         return null
+    }
+
+    private fun resolveBackdropSourceWindow(sourceRoot: View?): Window? {
+        findActivity(sourceRoot?.context)?.window?.let { return it }
+        return WeChatApis.currentActivity()?.currentActivity()?.window
+    }
+
+    private fun findActivity(ctx: Context?): Activity? {
+        var cur = ctx
+        var depth = 0
+        while (cur is ContextWrapper && depth < 12) {
+            if (cur is Activity) return cur
+            cur = cur.baseContext
+            depth++
+        }
+        return cur as? Activity
     }
 
     private fun candidatePopupFields(clazz: Class<*>): List<Field> {
