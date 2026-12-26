@@ -2,6 +2,7 @@ package com.Johnny.wcx.features.hchat
 
 import android.content.Context
 import com.Johnny.wcx.constants.PackageNames
+import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.reflection.ClassLoaders
 import h.Hchat.dexkit.DexBridgeHolder
@@ -14,8 +15,11 @@ import h.Hchat.hooks.api.core.WechatApiFeature
 import h.Hchat.hooks.items.emojilimit.EmojiCollectionLimitFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
 import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
+import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
@@ -107,6 +111,12 @@ object HchatBootstrap {
                         // 它自己的开关在设置页里（GroupLeaveMonitorSettings.KEY_ENABLE，默认关），
                         // 这里只负责把 Feature 装上，不改变默认行为。
                         // GroupRenameMonitorFeature = 群名称变更监控（同上，默认关）。
+                        // 上游 MiuiX 液态玻璃增强（默认全关，与 WCX 自研悬浮顶栏/底栏二选一）
+                        val glassFeatures = buildList {
+                            if (WePrefs.getBoolOrDef("glass_top_bar_enable", false)) add(FloatingChatTopBarFeature())
+                            if (WePrefs.getBoolOrDef("glass_bottom_bar_enable", false)) add(FloatingChatFooterFeature())
+                            if (WePrefs.getBoolOrDef("glass_quick_toolbar_enable", false)) add(QuickToolbarFeature())
+                        }
                         val features = listOf(
                             WechatApiFeature(),
                             ScriptPluginFeature(),
@@ -120,8 +130,9 @@ object HchatBootstrap {
                             LegacyChatInputFeature(),
                             EmojiCollectionLimitFeature(),
                         )
-                        val initialized = ArrayList<Feature>(features.size)
-                        for (feature in features) {
+                        val allFeatures = features + glassFeatures
+                        val initialized = ArrayList<Feature>(allFeatures.size)
+                        for (feature in allFeatures) {
                             try {
                                 feature.onInit(context)
                                 initialized.add(feature)

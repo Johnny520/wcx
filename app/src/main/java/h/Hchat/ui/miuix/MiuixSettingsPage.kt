@@ -294,7 +294,10 @@ import h.Hchat.hooks.items.hotupdate.DisableHotUpdateFeature
 import h.Hchat.hooks.items.hotupdate.DisableHotUpdateSettings
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorFeature
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorSettings
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
+import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.liquidglassmenu.LiquidGlassMenuFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
@@ -3139,6 +3142,9 @@ internal fun practicalFeatureGroups(
         FeatureGroupEntry(
             title = "美化",
             providers = practicalProviders.filterByIds(
+                QuickToolbarFeature.ID,
+                FloatingChatFooterFeature.ID,
+                FloatingChatTopBarFeature.ID,
                 MessageBubbleFeature.ID,
                 LiquidGlassMenuFeature.ID,
                 MessageTextColorFeature.ID,
@@ -3890,6 +3896,19 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         MomentsFakeCommentSettingsProvider.ID -> listOf("朋友圈伪评论", "伪评论[H]", "使用非好友", "群成员", "多选好友", "全选好友", "随机评论", "添加新评论", "评论池", "评论时间", "评论顺序", "隐藏长按菜单", "自定义文本", "清除伪评论")
         MomentsFakeForwardSettingsProvider.ID -> listOf("朋友圈伪转发", "伪转发[H]", "本地朋友圈", "日期", "时间", "重复转发", "隐藏长按菜单", "自定义文本", "清空伪转发", "调试日志")
         RemoveMomentsAdsFeature.ID -> listOf("去除朋友圈广告", "朋友圈广告", "广告屏蔽")
+        QuickToolbarFeature.ID -> listOf(
+            "快捷工具栏", "输入框上方", "液态玻璃", "加号面板", "原生图标", "模糊半径", "折射强度",
+            "边缘色散", "图标大小", "工具栏高度", "圆角半径", "显隐", "排序"
+        )
+        FloatingChatFooterFeature.ID -> listOf(
+            "悬浮聊天底栏", "聊天底栏", "输入框", "液态玻璃", "悬浮", "圆角", "模糊半径",
+            "折射强度", "边缘色散", "悬浮间距", "语音按钮", "表情按钮", "加号按钮",
+            "加号面板", "表情面板", "表情加号分离", "独立胶囊"
+        )
+        FloatingChatTopBarFeature.ID -> listOf(
+            "悬浮聊天顶栏", "聊天顶栏", "顶栏", "标题栏", "Telegram", "TG", "液态玻璃",
+            "悬浮", "分离胶囊", "状态栏穿透", "圆角", "模糊半径", "折射强度", "边缘色散"
+        )
         LiquidGlassMenuFeature.ID -> listOf(
             "液态玻璃长按菜单", "长按菜单", "弹出菜单", "消息长按", "会话长按", "液态玻璃",
             "模糊半径", "折射强度", "边缘色散", "白玻璃", "自适应浅色"
@@ -4657,6 +4676,9 @@ internal fun FeatureSettingsPage(
         SkipGlobalMiniProgramSplashAdsFeature.ID -> SkipGlobalMiniProgramSplashAdsMiuixPage(context, provider, onBack)
         FakeLocationFeature.ID -> FakeLocationMiuixPage(context, provider, onBack)
         GameEmojiFeature.ID -> GameEmojiMiuixPage(context, provider, onBack)
+        QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
+        FloatingChatFooterFeature.ID -> FloatingChatFooterMiuixPage(context, provider, onBack)
+        FloatingChatTopBarFeature.ID -> FloatingChatTopBarMiuixPage(context, provider, onBack)
         LiquidGlassMenuFeature.ID -> LiquidGlassMenuMiuixPage(context, provider, onBack)
         MessageBubbleFeature.ID -> MessageBubbleMiuixPage(context, provider, onBack)
         MessageTextColorFeature.ID -> MessageTextColorMiuixPage(context, provider, onBack)

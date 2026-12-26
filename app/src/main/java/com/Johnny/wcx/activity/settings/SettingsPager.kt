@@ -311,6 +311,34 @@ fun SettingsPager(
             }
         }
 
+        // 上游液态玻璃增强
+        item {
+            MiuixSmallTitle(text = "液态玻璃增强（重启微信生效）", modifier = Modifier.padding(top = 12.dp))
+            SoftCard(
+                contentPadding = 0,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PrefSwitch(
+                    key = "glass_top_bar_enable",
+                    title = "悬浮聊天顶栏玻璃",
+                    summary = "置顶消息条玻璃化，与 WCX「悬浮聊天标题栏」二选一",
+                    icon = MaterialSymbols.Outlined.Style,
+                )
+                PrefSwitch(
+                    key = "glass_bottom_bar_enable",
+                    title = "悬浮聊天底栏玻璃",
+                    summary = "输入框底栏玻璃化，与 WCX「悬浮输入框」二选一",
+                    icon = MaterialSymbols.Outlined.Style,
+                )
+                PrefSwitch(
+                    key = "glass_quick_toolbar_enable",
+                    title = "快捷工具栏",
+                    summary = "输入框上方快捷工具胶囊，与底栏加号面板玻璃二选一",
+                    icon = MaterialSymbols.Outlined.Style,
+                )
+            }
+        }
+
         // 配置
         item {
             MiuixSmallTitle(text = "配置", modifier = Modifier.padding(top = 12.dp))
