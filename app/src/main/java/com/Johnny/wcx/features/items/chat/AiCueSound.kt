@@ -10,7 +10,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * 双击提示音。两种音色都是现场合成的短音，不带音频资源（资源要打进 APK、换音色得重新打包）。
+ * 三击提示音。两种音色都是现场合成的短音，不带音频资源（资源要打进 APK、换音色得重新打包）。
  *
  * 共同点：整体压在 1kHz 以下、不做高频泛音、包络很短 —— 铃铛那种 1kHz 以上的长音最刺耳。
  *
@@ -40,11 +40,11 @@ internal object AiCueSound {
     private const val TAG = "AiCueSound"
     private const val SAMPLE_RATE = 44_100
 
-    /** 连点两轮双击时不要叠成两声。 */
+    /** 连点两轮三击时不要叠成两声。 */
     @Volatile
     private var playing = false
 
-    /** 双击触发时调用：关掉开关就什么都不做。 */
+    /** 三击触发时调用：关掉开关就什么都不做。 */
     fun play() {
         if (!AiConfig.isCueSoundEnabled) return
         preview(Style.indexOf(AiConfig.cueSoundId))

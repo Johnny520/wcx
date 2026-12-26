@@ -78,7 +78,7 @@ internal fun AiCueSettings(
         SoftCard(contentPadding = 0) {
             AiSwitchRow(
                 title = "AI 助手总开关",
-                subtitle = "关掉后双击建议、长按菜单里的 AI 工具、自动回复、归档提醒与定时整理全部停用，也不再发任何请求",
+                subtitle = "关掉后三击建议、长按菜单里的 AI 工具、自动回复、归档提醒与定时整理全部停用，也不再发任何请求",
                 checked = masterEnabled,
                 onCheckedChange = {
                     masterEnabled = it
@@ -416,7 +416,7 @@ internal fun AiCueSettings(
 
         SoftCard(contentPadding = 0) {
             AiSwitchRow(
-                title = "双击提示音",
+                title = "三击提示音",
                 subtitle = "聊天页三击触发 AI 工作台时响一声",
                 enabled = masterEnabled,
                 checked = enabled,
@@ -456,7 +456,7 @@ internal fun AiCueSettings(
         }
 
         Text(
-            text = "点一下试听并选中。关掉开关后双击不再发声，卡片照常弹出。",
+            text = "点一下试听并选中。关掉开关后三击不再发声，卡片照常弹出。",
             fontSize = 11.sp,
             color = WxPalette.textTertiary(),
             lineHeight = 16.sp,
