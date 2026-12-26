@@ -11,9 +11,11 @@ import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.Feature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.api.core.WechatApiFeature
+import h.Hchat.hooks.items.emojilimit.EmojiCollectionLimitFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
 import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
+import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
@@ -79,7 +81,7 @@ object HchatBootstrap {
                         val hostClassLoader = hostContext.classLoader
                         // WCX 的 libxposed 加载链没有 LoadPackageParam；api-82 jar 里该类构造器均不可用
                         // （无参与 (String) 都不存在）。优先取 legacy 入口缓存的真实 lpparam，
-                        // 取不到就传 null（hchat 内仅 LegacyChatInputFeature 用到，且不安装）。
+                        // 取不到就传 null（LegacyChatInputFeature 已改为不依赖 lpparam）。
                         val lpparam = runCatching {
                             com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
                         }.getOrNull()
@@ -114,6 +116,9 @@ object HchatBootstrap {
                             //（多模板/按群绑定/关键词/避让时段/通知/祝福/自动回复），
                             // 引擎开关由模板页「自动抢红包」控制（hb_auto_enable，默认关）。
                             AutoRedPacketFeature(),
+                            // 微信 8.0.80/8.0.81：恢复旧版聊天输入框、表情收藏上限 5000（开关在设置页，默认关）
+                            LegacyChatInputFeature(),
+                            EmojiCollectionLimitFeature(),
                         )
                         val initialized = ArrayList<Feature>(features.size)
                         for (feature in features) {

@@ -296,6 +296,18 @@ fun SettingsPager(
                     summary = "宿主热更新时是否重置 DEX 缓存, 可能导致频繁重新适配 (实验性)",
                     icon = MaterialSymbols.Outlined.Auto_delete,
                 )
+                PrefSwitch(
+                    key = "legacy_chat_input_restore",
+                    title = "恢复旧版聊天输入框",
+                    summary = "微信 8.0.80 / 8.0.81 生效，重新进入会话后生效",
+                    icon = MaterialSymbols.Outlined.Style,
+                )
+                PrefSwitch(
+                    key = "emoji_collection_limit_5000",
+                    title = "扩展表情收藏上限至 5000",
+                    summary = "微信 8.0.80 / 8.0.81 生效，重启微信后生效",
+                    icon = MaterialSymbols.Outlined.Lightbulb_2,
+                )
             }
         }
 
