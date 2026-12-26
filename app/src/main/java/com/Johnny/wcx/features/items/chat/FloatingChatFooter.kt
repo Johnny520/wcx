@@ -11,11 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
@@ -70,6 +72,13 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
     private const val STYLE_TG_LIGHT = 1
     private const val STYLE_TG_DARK = 2
     private const val STYLE_GLASS = 3
+
+    private val STYLE_NAMES = arrayOf(
+        "跟随微信",
+        "Telegram 浅色",
+        "Telegram 深色",
+        "液态玻璃（跟随深浅色）"
+    )
 
     private var styleIndex by prefOption("floating_chat_footer_style", STYLE_FOLLOW_SYSTEM)
 
@@ -320,12 +329,8 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
         }.onFailure { WeLogger.w(TAG, "applyBackgroundStyle failed", it) }
     }
 
-    private fun styleDisplayName(style: Int): String = when (style) {
-        STYLE_TG_LIGHT -> "Telegram 浅色"
-        STYLE_TG_DARK -> "Telegram 深色"
-        STYLE_GLASS -> "液态玻璃（跟随深浅色）"
-        else -> "跟随微信"
-    }
+    private fun styleDisplayName(style: Int): String =
+        STYLE_NAMES.getOrElse(style) { STYLE_NAMES[STYLE_FOLLOW_SYSTEM] }
 
     /** footer → 我们上一次写进去的 translationY（用来区分「微信改过」和「还是我们写的」）。 */
     private val appliedShift = java.util.WeakHashMap<ChatFooter, Float>()
@@ -446,21 +451,41 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
             var gapInput by remember { mutableFloatStateOf(bottomGapDp.toFloat()) }
             var elevInput by remember { mutableFloatStateOf(elevationDp.toFloat()) }
             var styleInput by remember { mutableIntStateOf(styleIndex) }
+            var styleExpanded by remember { mutableStateOf(false) }
 
             AlertDialogContent(
                 title = { Text("悬浮输入框") },
                 text = {
-                    DefaultColumn {
+                    // 5 个设置项高度超过弹窗 400dp 上限，必须开滚动，否则下面几项被裁掉划不动
+                    DefaultColumn(scrollable = true) {
                         ListItem(
-                            modifier = Modifier.clickable {
-                                // 点一下切到下一个预设，保存后立即生效
-                                styleInput = (styleInput + 1) % 4
-                            },
+                            modifier = Modifier.clickable { styleExpanded = !styleExpanded },
                             headlineContent = { Text("外观样式: ${styleDisplayName(styleInput)}") },
                             supportingContent = {
-                                Text("点击切换：跟随微信 → TG 浅色 → TG 深色 → 液态玻璃")
-                            }
+                                Text(if (styleExpanded) "点击下面的样式直接选择" else "点击展开样式列表")
+                            },
+                            trailingContent = { Text(if (styleExpanded) "收起" else "选择") }
                         )
+                        if (styleExpanded) {
+                            STYLE_NAMES.forEachIndexed { index, name ->
+                                ListItem(
+                                    modifier = Modifier.clickable {
+                                        styleInput = index
+                                        styleExpanded = false
+                                    },
+                                    leadingContent = {
+                                        RadioButton(
+                                            selected = styleInput == index,
+                                            onClick = {
+                                                styleInput = index
+                                                styleExpanded = false
+                                            }
+                                        )
+                                    },
+                                    headlineContent = { Text(name) }
+                                )
+                            }
+                        }
                         ListItem(
                             headlineContent = { Text("圆角半径: ${cornerInput.roundToInt()} dp") },
                             supportingContent = {
@@ -514,7 +539,7 @@ object FloatingChatFooter : ClickableFeature(), IResolveDex, ILateAttach {
                         sideMarginDp = sideInput.roundToInt()
                         bottomGapDp = gapInput.roundToInt()
                         elevationDp = elevInput.roundToInt()
-                        styleIndex = styleInput.coerceIn(0, 3)
+                        styleIndex = styleInput.coerceIn(0, STYLE_NAMES.lastIndex)
                         reapplyToLiveFooters()
                         onDismiss()
                     }) { Text("确定") }
