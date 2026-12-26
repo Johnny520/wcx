@@ -15,6 +15,7 @@ import h.Hchat.hooks.api.core.WechatApiFeature
 import h.Hchat.hooks.items.emojilimit.EmojiCollectionLimitFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
 import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
+import h.Hchat.hooks.items.payment.gift.AutoGiftFeature
 import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
@@ -117,6 +118,8 @@ object HchatBootstrap {
                             if (WePrefs.getBoolOrDef("glass_bottom_bar_enable", false)) add(FloatingChatFooterFeature())
                             if (WePrefs.getBoolOrDef("glass_quick_toolbar_enable", false)) add(QuickToolbarFeature())
                         }
+                        val giftFeature = if (WePrefs.getBoolOrDef("auto_gift_enable", false))
+                            listOf(AutoGiftFeature()) else emptyList()
                         val features = listOf(
                             WechatApiFeature(),
                             ScriptPluginFeature(),
@@ -130,7 +133,7 @@ object HchatBootstrap {
                             LegacyChatInputFeature(),
                             EmojiCollectionLimitFeature(),
                         )
-                        val allFeatures = features + glassFeatures
+                        val allFeatures = features + glassFeatures + giftFeature
                         val initialized = ArrayList<Feature>(allFeatures.size)
                         for (feature in allFeatures) {
                             try {

@@ -336,6 +336,12 @@ fun SettingsPager(
                     summary = "输入框上方快捷工具胶囊，与底栏加号面板玻璃二选一",
                     icon = MaterialSymbols.Outlined.Style,
                 )
+                PrefSwitch(
+                    key = "auto_gift_enable",
+                    title = "自动抢礼物（ECS）",
+                    summary = "重启微信后生效，默认关闭",
+                    icon = MaterialSymbols.Outlined.Volunteer_activism,
+                )
             }
         }
 

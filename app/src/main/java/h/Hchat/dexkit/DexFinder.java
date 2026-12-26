@@ -113,6 +113,10 @@ public class DexFinder {
     public Class<?> ecsGiftTaskClass;
     public Class<?> ecsGiftServiceClass;
     public Class<?> ecsGiftMsgClass;
+    // ECS 礼物静默处理
+    public Class<?> ecsGiftTaskClass;
+    public Class<?> ecsGiftServiceClass;
+    public Class<?> ecsGiftMsgClass;
     public List<Method> getContactAddMethods = new ArrayList<>();
     public List<Method> getContactServiceGetters = new ArrayList<>();
     // 图片发送高层入口
@@ -345,6 +349,7 @@ public class DexFinder {
         resolveWishWxHb();
         resolvePacketCompatClasses();
         resolveProtobufPacketApi();
+        resolveEcsGiftApi();
         resolveEcsGiftApi();
         logMissingCritical();
         saveCache();
@@ -5593,6 +5598,36 @@ public class DexFinder {
                         + methodName(chatPageStartMethod)
                         + " fragmentEnter=" + methodName(chatPageFragmentEnterMethod)
                         + " fragmentExit=" + methodName(chatPageFragmentExitMethod));
+        }
+    }
+
+    // ============ ECS 礼物静默处理 ============
+    private void resolveEcsGiftApi() {
+        if (ecsGiftTaskClass != null && ecsGiftServiceClass != null && ecsGiftMsgClass != null) return;
+        try {
+            for (MethodData md : dexKit.findMethod(mkMethodUsingStrings("updateGiftMsgByCgi"))) {
+                Class<?> task = KavaReflector.loadClass(md.getClassName(), classLoader);
+                if (task == null) continue;
+                for (Constructor<?> ctor : KavaReflector.declaredConstructors(task)) {
+                    Class<?>[] ps = ctor.getParameterTypes();
+                    if (ps == null || ps.length != 2) continue;
+                    Class<?> msg = null;
+                    Class<?> svc = null;
+                    for (Class<?> pt : ps) {
+                        if (pt.getName() != null && pt.getName().startsWith("com.tencent.mm.storage.")) msg = pt;
+                        else svc = pt;
+                    }
+                    if (msg == null || svc == null) continue;
+                    ecsGiftTaskClass = task;
+                    ecsGiftServiceClass = svc;
+                    ecsGiftMsgClass = msg;
+                    logDetail("ECS礼物静默类: task=" + task.getName() + " svc=" + svc.getName() + " msg=" + msg.getName());
+                    return;
+                }
+            }
+            logDetail("ECS礼物静默类未定位到");
+        } catch (Throwable e) {
+            h.Hchat.utils.HLog.e(TAG + " resolveEcsGiftApi 失败: " + e.getMessage(), e);
         }
     }
 
