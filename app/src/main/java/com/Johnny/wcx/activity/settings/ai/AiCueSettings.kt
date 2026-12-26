@@ -205,7 +205,7 @@ internal fun AiCueSettings(
                 subtitle = if (autoDigestOn) {
                     "每天 $autoDigestHour 点把「${AiAutoDigestSender.targetTitle}」的总结图发进该会话"
                 } else {
-                    "想开启：到那个聊天里双击 → 工作台 →「每天自动发」"
+                    "想开启：到那个聊天里三击 → 工作台 →「每天自动发」"
                 },
                 checked = autoDigestOn,
                 enabled = masterEnabled,
@@ -336,7 +336,7 @@ internal fun AiCueSettings(
         // 需要用户决定的开关都在这一张卡里，不再散落在功能列表。
         var summaryEnabled by remember { mutableStateOf(ChatAiSummary.isEnabled) }
         SoftCard(contentPadding = 0) {
-            // 入口方式可切换：双击（默认）/ 长按消息菜单。
+            // 入口方式可切换：三击（默认）/ 长按消息菜单。
             var entryMode by remember { mutableStateOf(AiConfig.workbenchEntryMode) }
             var showEntryPicker by remember { mutableStateOf(false) }
             Row(
@@ -349,13 +349,13 @@ internal fun AiCueSettings(
                 Column(Modifier.weight(1f)) {
                     Text("AI 工作台入口", fontSize = 15.sp, color = WxPalette.textPrimary())
                     Text(
-                        text = "双击：聊天页任意位置双击（输入栏内除外）\n长按：长按任意消息 → 菜单里的「AI 助手」",
+                        text = "三击：聊天页连续点三下（避开微信双击放大，输入栏内除外）\n长按：长按任意消息 → 菜单里的「AI 助手」",
                         fontSize = 11.sp,
                         color = WxPalette.textSecondary(),
                     )
                 }
                 Text(
-                    if (entryMode == AiConfig.ENTRY_MODE_LONG_PRESS) "长按消息" else "双击",
+                    if (entryMode == AiConfig.ENTRY_MODE_LONG_PRESS) "长按消息" else "三击",
                     fontSize = 13.sp,
                     color = WxPalette.Accent,
                 )
@@ -368,7 +368,7 @@ internal fun AiCueSettings(
                     title = "AI 工作台入口",
                 ) {
                     listOf(
-                        AiConfig.ENTRY_MODE_DOUBLE_TAP to "双击聊天页（默认）",
+                        AiConfig.ENTRY_MODE_DOUBLE_TAP to "三击聊天页（默认）",
                         AiConfig.ENTRY_MODE_LONG_PRESS to "长按消息 → 菜单「AI 助手」",
                     ).forEach { (mode, label) ->
                         Row(
@@ -417,7 +417,7 @@ internal fun AiCueSettings(
         SoftCard(contentPadding = 0) {
             AiSwitchRow(
                 title = "双击提示音",
-                subtitle = "聊天页双击触发 AI 建议时响一声",
+                subtitle = "聊天页三击触发 AI 工作台时响一声",
                 enabled = masterEnabled,
                 checked = enabled,
                 onCheckedChange = {

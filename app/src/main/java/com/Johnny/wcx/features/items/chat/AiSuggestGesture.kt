@@ -27,7 +27,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executors
 
 /**
- * 聊天页双击打开 AI 建议。
+ * 聊天页三击打开 AI 工作台（私聊、群聊均支持）。
  *
  * ## 会话 id 从哪来
  *
@@ -46,13 +46,14 @@ import java.util.concurrent.Executors
  * ## 手势
  *
  * 只观察不消费（不设置 `param.result`），微信自己的滚动、长按选词照常。
+ * 用三击代替双击，避免和微信「双击文字放大」打架。
  * 触摸入口挂 `Activity` 与 `MMFragmentActivity` 两个声明：不同页面覆写的层级不同，只挂一处
- * 会漏；两处同时命中时用「同一事件只喂一次」去重，否则一次点击被识别两遍，单击就成了双击。
+ * 会漏；两处同时命中时用「同一事件只喂一次」去重，否则一次点击被识别两遍，单击就被多算一击。
  */
 @Feature(
-    name = "AI 建议双击",
+    name = "AI 建议三击",
     categories = ["API"],
-    description = "聊天页双击屏幕打开 AI 建议；群聊、未建档案或档案未就绪的会话不响应",
+    description = "聊天页三击屏幕打开 AI 工作台，私聊与群聊均可触发",
 )
 object AiSuggestGesture : ApiFeature() {
 
@@ -67,13 +68,16 @@ object AiSuggestGesture : ApiFeature() {
     /** 微信页面的公共基类之一，`dispatchTouchEvent` 可能声明在这里。 */
     private const val MMF_ACTIVITY_CLASS = "com.tencent.mm.ui.MMFragmentActivity"
 
-    /** 两次触发之间的冷却：同一位置连点两轮双击时不重复发请求。 */
+    /** 两次触发之间的冷却：同一位置连点两轮三击时不重复发请求。 */
     private const val COOLDOWN_MS = 600L
 
-    /** 双击判定窗口：比系统的 300ms 短，滑动时「点一下停住、再点一下」不算。 */
-    private const val DOUBLE_TAP_GAP_MS = 250L
+    /** 相邻两击的最大间隔：略宽于系统双击窗口，给微信双击放大留一点时间。 */
+    private const val TAP_GAP_MS = 420L
 
-    /** 单次点击的最长时长：按住超过它算长按，不参与双击。 */
+    /** 连续点击达到这个次数才触发，避开微信自己的双击文字放大。 */
+    private const val REQUIRED_TAPS = 3
+
+    /** 单次点击的最长时长：按住超过它算长按，不参与三击。 */
     private const val TAP_MAX_MS = 250L
 
     /** 每个 Activity 一个识别器；页面销毁后随之回收。 */
@@ -91,26 +95,18 @@ object AiSuggestGesture : ApiFeature() {
         Thread(runnable, "wcx-ai-suggest").apply { isDaemon = true }
     }
 
-    /** View 类 → 存放消息对象的字段（没有则缓存 null）。双击时才用，主线程独占。 */
+    /** View 类 → 存放消息对象的字段（没有则缓存 null）。三击时才用，主线程独占。 */
     private val messageFields = HashMap<Class<*>, Optional<Field>>()
 
     /** 消息类型 → 是否带 `field_talker`。 */
     private val messageTypes = HashMap<Class<*>, Boolean>()
 
-    /**
-     * 双击手势已整体取消（v349）。
-     *
-     * 用户反馈：聊天页双击会和微信自己的操作打架（选词、放大图片），而且「双击建议」
-     * 只是针对好友档案的一个场景，不如统一收进长按菜单。现在 AI 工作台从
-     * 「长按任意消息 → 菜单 → AI 助手」进入，这里不再挂任何 hook。
-     */
     override fun onEnable() {
-        // 8.0.81 应用户要求恢复「聊天页任意位置双击 → AI 工作台」。
-        // 只观察不消费（不设置 param.result），微信自己的滚动 / 选词照常；
-        // 输入栏范围内的双击仍按选词处理，不抢（见 onDoubleTap 里的 insideInputBar）。
+        // 聊天页三击打开 AI 工作台：只观察不消费（不设置 param.result），
+        // 微信自己的滚动 / 选词照常；输入栏范围内不抢（见 onTripleTap 里的 insideInputBar）。
         hookTouch("android.app.Activity")
         hookTouch(MMF_ACTIVITY_CLASS)
-        WeLogger.i(TAG, "双击打开 AI 工作台：手势已挂载")
+        WeLogger.i(TAG, "三击打开 AI 工作台：手势已挂载")
     }
 
     private fun hookTouch(className: String) {
@@ -137,7 +133,7 @@ object AiSuggestGesture : ApiFeature() {
         if (isSameEvent(event)) return
         val watcher = watchers[activity] ?: TapWatcher(
             slop = ViewConfiguration.get(activity).scaledTouchSlop,
-        ) { onDoubleTap(activity, it) }.also { watchers[activity] = it }
+        ) { onTripleTap(activity, it) }.also { watchers[activity] = it }
         // 只观察，不看返回值：事件照常往微信的视图树里走。
         watcher.onTouch(event)
     }
@@ -157,26 +153,26 @@ object AiSuggestGesture : ApiFeature() {
         return same
     }
 
-    private fun onDoubleTap(activity: Activity, event: MotionEvent) {
+    private fun onTripleTap(activity: Activity, event: MotionEvent) {
         if (!isActive) return
         val now = System.currentTimeMillis()
         if (now - lastTriggerAt < COOLDOWN_MS) return
         val decor = activity.window?.decorView as? ViewGroup ?: return
 
         val footer = visibleFooter(decor)
-        // 输入栏范围内的双击是选词，抢过来会很难受。
+        // 输入栏范围内的点击是选词，抢过来会很难受。
         if (footer != null && insideInputBar(footer, event)) return
 
         val talker = resolveTalker(activity, footer, decor)
         if (talker == null) {
-            WeLogger.d(TAG, "双击：没有解析到会话（输入栏=${footer != null}）")
+            WeLogger.d(TAG, "三击：没有解析到会话（输入栏=${footer != null}）")
             return
         }
         lastTriggerAt = now
-        WeLogger.d(TAG, "双击打开 AI 工作台：$talker")
+        WeLogger.d(TAG, "三击打开 AI 工作台：$talker")
 
         // 会话名与是否群聊要读库，放后台算，算完回主线程弹面板。
-        // 不再要求好友档案已就绪：工作台对私聊、群聊都可用。
+        // 工作台对私聊、群聊都可用，也不要求好友档案已就绪。
         worker.execute(
             Runnable {
                 val isGroup = talker.isGroupChatWxId
@@ -195,7 +191,7 @@ object AiSuggestGesture : ApiFeature() {
         talkerOfVisibleMessages(page, decor)?.let { return it }
         // 独立 Activity 打开的聊天页（通知、搜索等）：Intent 里带 Chat_User，实例内不变。
         val fromIntent = activity.intent?.getStringExtra(CHAT_USER)
-        if (fromIntent != null && isDirectChat(fromIntent)) return fromIntent
+        if (fromIntent != null && isChatTalker(fromIntent)) return fromIntent
         return null
     }
 
@@ -207,7 +203,7 @@ object AiSuggestGesture : ApiFeature() {
 
         val bound = runCatching {
             WeChatMessageViewApi.findBoundViews { message ->
-                runCatching { isDirectChat(message.talker) }.getOrDefault(false)
+                runCatching { isChatTalker(message.talker) }.getOrDefault(false)
             }
         }.getOrDefault(emptyList())
 
@@ -248,12 +244,12 @@ object AiSuggestGesture : ApiFeature() {
     /** 这个 View 上绑定的消息属于哪个会话。 */
     private fun messageOf(view: View): String? {
         WeChatMessageViewApi.getBoundMessage(view)?.let { message ->
-            runCatching { message.talker }.getOrNull()?.let { if (isDirectChat(it)) return it }
+            runCatching { message.talker }.getOrNull()?.let { if (isChatTalker(it)) return it }
         }
         val field = messageField(view.javaClass) ?: return null
         val value = runCatching { field.get(view) }.getOrNull() ?: return null
         val talker = runCatching { MessageInfo(value).talker }.getOrNull() ?: return null
-        return talker.takeIf { isDirectChat(it) }
+        return talker.takeIf { isChatTalker(it) }
     }
 
     private fun messageField(clazz: Class<*>): Field? {
@@ -288,9 +284,9 @@ object AiSuggestGesture : ApiFeature() {
         false
     }
 
-    /** 只认单聊的 wxid：群聊（@chatroom）与公众号（gh_）都没有档案可以查。 */
-    private fun isDirectChat(value: String): Boolean =
-        value.startsWith("wxid_") && !value.endsWith("@chatroom")
+    /** 只认真实的私聊 wxid 与群聊 @chatroom，排除公众号等系统会话。 */
+    private fun isChatTalker(value: String): Boolean =
+        value.startsWith("wxid_") || value.endsWith("@chatroom")
 
     // ── 页面结构 ────────────────────────────────────────────────────────────
 
@@ -368,7 +364,7 @@ object AiSuggestGesture : ApiFeature() {
         }
     }
 
-    /** 双击是否落在输入栏上（含表情面板）。 */
+    /** 三击是否落在输入栏上（含表情面板）。 */
     private fun insideInputBar(footer: ChatFooter, event: MotionEvent): Boolean {
         val loc = IntArray(2)
         footer.getLocationOnScreen(loc)
@@ -384,25 +380,31 @@ object AiSuggestGesture : ApiFeature() {
     }
 
     /**
-     * 简易双击识别：短按 → 短间隔 → 短按，两次落点必须接近，中间不能有拖动。
+     * 简易三击识别：连续三次短按，相邻间隔与落点都必须接近，中间不能有拖动。
      *
      * 不用系统 `GestureDetector`：它只看时间、不看落点，滑动列表里「点一下停住、再点一下」
-     * 会被判成双击。距离一律用平方比较，避免每次 `ACTION_MOVE` 都算一次开方。
+     * 会被误判。距离一律用平方比较，避免每次 `ACTION_MOVE` 都算一次开方。
      */
     private class TapWatcher(
         slop: Int,
-        private val onDoubleTap: (MotionEvent) -> Unit,
+        private val onTripleTap: (MotionEvent) -> Unit,
     ) {
         private val slop2 = slop.toFloat() * slop
-        private val doubleTapSlop2 = slop2 * 9f
+        private val tripleTapSlop2 = slop2 * 9f
 
         private var downAt = 0L
         private var downX = 0f
         private var downY = 0f
         private var dragged = false
+        private var tapCount = 0
         private var lastUpAt = 0L
         private var lastX = 0f
         private var lastY = 0f
+
+        private fun reset() {
+            tapCount = 0
+            lastUpAt = 0L
+        }
 
         fun onTouch(event: MotionEvent) {
             when (event.actionMasked) {
@@ -420,26 +422,26 @@ object AiSuggestGesture : ApiFeature() {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    // 拖动过、或按住太久（长按菜单）都不算点击，并清掉上一跳。
+                    // 拖动过、或按住太久（长按菜单）都不算点击，并清掉前面累计的次数。
                     if (dragged || event.eventTime - downAt > TAP_MAX_MS) {
-                        lastUpAt = 0L
+                        reset()
                         return
                     }
                     val near = lastUpAt != 0L &&
-                        event.eventTime - lastUpAt <= DOUBLE_TAP_GAP_MS &&
-                        distanceSquared(event.rawX, event.rawY, lastX, lastY) <= doubleTapSlop2
-                    if (near) {
-                        lastUpAt = 0L
-                        onDoubleTap(event)
-                    } else {
-                        lastUpAt = event.eventTime
-                        lastX = event.rawX
-                        lastY = event.rawY
+                        event.eventTime - lastUpAt <= TAP_GAP_MS &&
+                        distanceSquared(event.rawX, event.rawY, lastX, lastY) <= tripleTapSlop2
+                    tapCount = if (near) tapCount + 1 else 1
+                    lastUpAt = event.eventTime
+                    lastX = event.rawX
+                    lastY = event.rawY
+                    if (tapCount >= REQUIRED_TAPS) {
+                        reset()
+                        onTripleTap(event)
                     }
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
-                    lastUpAt = 0L
+                    reset()
                     dragged = true
                 }
             }

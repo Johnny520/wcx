@@ -348,7 +348,7 @@ object AiConfig {
      */
     const val KEY_SUGGEST_GESTURE = "ai_suggest_gesture"
 
-    /** AI 工作台入口方式：双击（默认）/ 长按消息菜单。 */
+    /** AI 工作台入口方式：三击（默认，存储值沿用 double_tap）/ 长按消息菜单。 */
     const val KEY_WORKBENCH_ENTRY = "ai_workbench_entry_mode"
     const val ENTRY_MODE_DOUBLE_TAP = "double_tap"
     const val ENTRY_MODE_LONG_PRESS = "long_press"
@@ -588,12 +588,12 @@ object AiConfig {
         WeLogger.i(TAG, "识别图片 -> ${if (enabled) "开" else "关"}")
     }
 
-    /** 双击提示音是否开启。默认开 —— 这是双击手势唯一的即时反馈。 */
+    /** 提示音是否开启。默认开 —— 这是三击手势唯一的即时反馈。 */
     val isCueSoundEnabled: Boolean
         get() = prefsAvailable && runCatching { WePrefs.getBoolOrDef(KEY_CUE_SOUND, true) }
             .getOrDefault(true)
 
-    /** 双击建议手势是否启用（默认开，未初始化存储时也视为开）。 */
+    /** 三击建议手势是否启用（默认开，未初始化存储时也视为开）。 */
     val isSuggestGestureEnabled: Boolean
         get() {
             if (!prefsAvailable) return true
@@ -604,10 +604,10 @@ object AiConfig {
         if (!prefsAvailable) return
         runCatching { WePrefs.putBool(KEY_SUGGEST_GESTURE, enabled) }
             .onFailure { WeLogger.e(TAG, "save suggest gesture failed", it) }
-        WeLogger.i(TAG, "双击建议 -> ${if (enabled) "开" else "关"}")
+        WeLogger.i(TAG, "三击建议 -> ${if (enabled) "开" else "关"}")
     }
 
-    /** AI 工作台入口方式（默认双击；可切成长按消息菜单）。 */
+    /** AI 工作台入口方式（默认三击；可切成长按消息菜单）。 */
     val workbenchEntryMode: String
         get() {
             if (!prefsAvailable) return ENTRY_MODE_DOUBLE_TAP
@@ -615,7 +615,7 @@ object AiConfig {
                 .getOrDefault(ENTRY_MODE_DOUBLE_TAP)
         }
 
-    /** 当前入口是否为「双击」。 */
+    /** 当前入口是否为「三击」。存储键沿用历史名 isDoubleTapEntry。 */
     val isDoubleTapEntry: Boolean
         get() = workbenchEntryMode != ENTRY_MODE_LONG_PRESS
 

@@ -22,7 +22,7 @@ internal object InternalFeatureGroups {
         AI_ASSISTANT to listOf(
             "AI 助手入口",
             "AI 自动回复",
-            "AI 建议双击",
+            "AI 建议三击",
             "群聊总结",
             "AI 档案入口",
             "聊天记录 AI 总结",
