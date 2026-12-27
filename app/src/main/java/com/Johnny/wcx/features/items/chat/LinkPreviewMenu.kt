@@ -230,7 +230,6 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
 
     @Composable
     private fun VideoPreview(path: String) {
-        val context = LocalContext.current
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
