@@ -14,21 +14,12 @@ class LinkParseFeature : BaseFeature() {
     }
     override fun onFeatureInstall(context: FeatureContext) {
         runtime = LinkParseRuntime(context).also { it.install { subscription -> trackSubscription(subscription) } }
-        activeRuntime = runtime
     }
     override fun onFeatureDestroy(context: FeatureContext) {
         runtime?.destroy()
         runtime = null
-        activeRuntime = null
     }
-    companion object {
-        const val ID = "link_parse"
-        @Volatile private var activeRuntime: LinkParseRuntime? = null
-
-        /** 供长按预览页「发送」复用，避免另起一条不兼容的发送链路。 */
-        fun sendVideo(talker: String, path: String): Boolean =
-            activeRuntime?.sendVideoNow(talker, path) ?: false
-    }
+    companion object { const val ID = "link_parse" }
 }
 
 private class LinkParseSettingsProvider : SimpleFeatureSettingsProvider(
