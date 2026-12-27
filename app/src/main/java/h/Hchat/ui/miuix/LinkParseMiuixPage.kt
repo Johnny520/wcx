@@ -45,7 +45,7 @@ internal fun LinkParseMiuixPage(context: Context, provider: FeatureSettingsProvi
                 onPickTalkers = {
                     route = LinkParseRoute.ContactPicker(
                         ContactPickerRequest(
-                            title = "允许他人链接解析的聊天",
+                            title = "别人发的链接，允许自动解析的聊天",
                             mode = ContactPickerMode.BOTH,
                             multiSelect = true,
                             existingValue = allowedTalkers.joinToString("|"),
@@ -94,24 +94,24 @@ private fun LinkParseMainPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "链接解析") }
+            item { SmallTitle(text = "自动解析（长按消息「解析」无需开启）") }
             item {
                 SettingsCard {
                     SwitchRow(
                         prefs,
                         LinkParseSettings.KEY_ENABLE,
-                        "启用链接解析",
-                        "解析你发送的公开作品链接；他人仅限允许的聊天",
+                        "启用自动解析",
+                        "遇到公开作品链接时自动解析并发送；自己发的直接生效，别人发的只对下方勾选的聊天生效",
                         false
                     )
                     InsetDivider()
-                    SwitchRow(prefs, LinkParseSettings.KEY_DOUYIN, "抖音", "识别公开作品链接", false)
+                    SwitchRow(prefs, LinkParseSettings.KEY_DOUYIN, "抖音", "自动解析抖音公开作品", false)
                     InsetDivider()
-                    SwitchRow(prefs, LinkParseSettings.KEY_XHS, "小红书", "识别公开作品链接", false)
+                    SwitchRow(prefs, LinkParseSettings.KEY_XHS, "小红书", "自动解析小红书公开作品", false)
                     InsetDivider()
                     ActionRow(
-                        "允许他人链接解析的聊天",
-                        if (allowedTalkers.isEmpty()) "未选择" else "已选 ${allowedTalkers.size} 个聊天",
+                        "别人发的链接，允许自动解析的聊天",
+                        if (allowedTalkers.isEmpty()) "未选择（不自动解析别人发的）" else "已选 ${allowedTalkers.size} 个聊天",
                         onPickTalkers
                     )
                     InsetDivider()
@@ -119,7 +119,7 @@ private fun LinkParseMainPage(
                         prefs,
                         LinkParseSettings.KEY_GROUP_AT_ME_ONLY,
                         "群聊仅 @我触发",
-                        "仅限制允许聊天中的其他群成员；不影响你自己和私聊",
+                        "群聊里只有别人 @你 时才自动解析；自己发的和私聊不受影响",
                         false
                     )
                 }
