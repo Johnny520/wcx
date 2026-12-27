@@ -190,6 +190,7 @@ internal sealed interface SettingsNavTarget {
     data object Logs : SettingsNavTarget
     data object Settings : SettingsNavTarget
     data object Ai : SettingsNavTarget
+    data object Lab : SettingsNavTarget
 }
 
 /**
@@ -242,6 +243,7 @@ private fun SettingsRoot(onFinish: () -> Unit) {
             SettingsNavTarget.Main -> MainPagerScreen(
                 onOpenCategory = { push(SettingsNavTarget.Category(it)) },
                 onOpenAi = { push(SettingsNavTarget.Ai) },
+                onOpenLab = { push(SettingsNavTarget.Lab) },
                 onOpenLicense = { push(SettingsNavTarget.License) },
                 onOpenAcknowledgements = { push(SettingsNavTarget.Acknowledgements) },
                 onOpenModuleHealth = { push(SettingsNavTarget.ModuleHealth) },
@@ -281,8 +283,13 @@ private fun SettingsRoot(onFinish: () -> Unit) {
             SettingsNavTarget.Logs -> LogsScreen(onBack = pop)
 
             SettingsNavTarget.Ai -> AiPager(onBack = pop)
+            SettingsNavTarget.Lab -> LabScreen(
+                onBack = pop,
+                onOpenAi = { push(SettingsNavTarget.Ai) },
+            )
             SettingsNavTarget.Settings -> SettingsPager(
                 onOpenAi = { push(SettingsNavTarget.Ai) },
+                onOpenLab = { push(SettingsNavTarget.Lab) },
                 onOpenLicense = { push(SettingsNavTarget.License) },
                 onOpenAcknowledgements = { push(SettingsNavTarget.Acknowledgements) },
                 onBack = pop,
@@ -295,6 +302,7 @@ private fun SettingsRoot(onFinish: () -> Unit) {
 private fun MainPagerScreen(
     onOpenCategory: (String) -> Unit,
     onOpenAi: () -> Unit,
+    onOpenLab: () -> Unit,
     onOpenLicense: () -> Unit,
     onOpenAcknowledgements: () -> Unit,
     onOpenModuleHealth: () -> Unit,
@@ -383,6 +391,7 @@ private fun MainPagerScreen(
                         2 -> LogsPager()
                         else -> SettingsPager(
                             onOpenAi = onOpenAi,
+                            onOpenLab = onOpenLab,
                             onOpenLicense = onOpenLicense,
                             onOpenAcknowledgements = onOpenAcknowledgements,
                         )

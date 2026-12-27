@@ -168,6 +168,7 @@ import com.Johnny.wcx.ui.style.fxReveal
 @Composable
 fun SettingsPager(
     onOpenAi: () -> Unit = {},
+    onOpenLab: () -> Unit = {},
     onOpenLicense: () -> Unit,
     onOpenAcknowledgements: () -> Unit,
     onBack: (() -> Unit)? = null,
@@ -219,55 +220,10 @@ fun SettingsPager(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 PrefArrow(
-                    title = "AI 助手",
-                    summary = "好友档案 · 智能建议 · 自动回复 · 群聊总结",
-                    icon = MaterialSymbols.Outlined.Article,
-                    onClick = onOpenAi,
-                )
-            }
-        }
-
-        // 实验室下方：上游 Hchat 同步新增功能
-        item {
-            SoftCard(
-                contentPadding = 0,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                PrefSwitch(
-                    key = "legacy_chat_input_restore",
-                    title = "恢复旧版聊天输入框",
-                    summary = "微信 8.0.80 / 8.0.81 生效，重新进入会话后生效",
-                    icon = MaterialSymbols.Outlined.Style,
-                )
-                PrefSwitch(
-                    key = "emoji_collection_limit_5000",
-                    title = "扩展表情收藏上限至 5000",
-                    summary = "微信 8.0.80 / 8.0.81 生效，重启微信后生效",
+                    title = "实验室功能",
+                    summary = "AI 助手 · 液态玻璃增强 · 旧版输入框 · 表情上限 · 自动抢礼物",
                     icon = MaterialSymbols.Outlined.Lightbulb_2,
-                )
-                PrefSwitch(
-                    key = "glass_top_bar_enable",
-                    title = "悬浮聊天顶栏玻璃",
-                    summary = "置顶消息条玻璃化，与 WCX「悬浮聊天标题栏」二选一",
-                    icon = MaterialSymbols.Outlined.Style,
-                )
-                PrefSwitch(
-                    key = "glass_bottom_bar_enable",
-                    title = "悬浮聊天底栏玻璃",
-                    summary = "输入框底栏玻璃化，与 WCX「悬浮输入框」二选一",
-                    icon = MaterialSymbols.Outlined.Style,
-                )
-                PrefSwitch(
-                    key = "glass_quick_toolbar_enable",
-                    title = "快捷工具栏",
-                    summary = "输入框上方快捷工具胶囊，与底栏加号面板玻璃二选一",
-                    icon = MaterialSymbols.Outlined.Style,
-                )
-                PrefSwitch(
-                    key = "auto_gift_enable",
-                    title = "自动抢礼物（ECS）",
-                    summary = "重启微信后生效，默认关闭",
-                    icon = MaterialSymbols.Outlined.Volunteer_activism,
+                    onClick = onOpenLab,
                 )
             }
         }
@@ -1592,5 +1548,92 @@ fun AcknowledgementsScreen(onBack: () -> Unit) {
 
         item { Spacer(Modifier.height(CONTENT_BOTTOM_INSET)) }
       }
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  实验室功能页：AI 助手 + 上游 Hchat 同步的实验性开关
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun LabScreen(
+    onBack: () -> Unit,
+    onOpenAi: () -> Unit,
+) {
+    PageScaffold(
+        title = "实验室功能",
+        largeTitle = "实验室功能",
+        subtitle = "实验性功能，默认关闭",
+        onBack = onBack,
+    ) { _ ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+        ) {
+            item {
+                Spacer(Modifier.height(12.dp))
+                MiuixSmallTitle(text = "AI 助手", modifier = Modifier.padding(top = 4.dp))
+                SoftCard(contentPadding = 0, modifier = Modifier.fillMaxWidth()) {
+                    PrefArrow(
+                        title = "AI 助手",
+                        summary = "好友档案 · 智能建议 · 自动回复 · 群聊总结",
+                        icon = MaterialSymbols.Outlined.Article,
+                        onClick = onOpenAi,
+                    )
+                }
+            }
+            item {
+                MiuixSmallTitle(text = "微信 8.0.80 / 8.0.81 增强", modifier = Modifier.padding(top = 12.dp))
+                SoftCard(contentPadding = 0, modifier = Modifier.fillMaxWidth()) {
+                    PrefSwitch(
+                        key = "legacy_chat_input_restore",
+                        title = "恢复旧版聊天输入框",
+                        summary = "重新进入会话后生效",
+                        icon = MaterialSymbols.Outlined.Style,
+                    )
+                    PrefSwitch(
+                        key = "emoji_collection_limit_5000",
+                        title = "扩展表情收藏上限至 5000",
+                        summary = "重启微信后生效",
+                        icon = MaterialSymbols.Outlined.Lightbulb_2,
+                    )
+                }
+            }
+            item {
+                MiuixSmallTitle(text = "液态玻璃增强（重启微信生效）", modifier = Modifier.padding(top = 12.dp))
+                SoftCard(contentPadding = 0, modifier = Modifier.fillMaxWidth()) {
+                    PrefSwitch(
+                        key = "glass_top_bar_enable",
+                        title = "悬浮聊天顶栏玻璃",
+                        summary = "置顶消息条玻璃化，与 WCX「悬浮聊天标题栏」二选一",
+                        icon = MaterialSymbols.Outlined.Style,
+                    )
+                    PrefSwitch(
+                        key = "glass_bottom_bar_enable",
+                        title = "悬浮聊天底栏玻璃",
+                        summary = "输入框底栏玻璃化，与 WCX「悬浮输入框」二选一",
+                        icon = MaterialSymbols.Outlined.Style,
+                    )
+                    PrefSwitch(
+                        key = "glass_quick_toolbar_enable",
+                        title = "快捷工具栏",
+                        summary = "输入框上方快捷工具胶囊，与底栏加号面板玻璃二选一",
+                        icon = MaterialSymbols.Outlined.Style,
+                    )
+                }
+            }
+            item {
+                MiuixSmallTitle(text = "自动领取", modifier = Modifier.padding(top = 12.dp))
+                SoftCard(contentPadding = 0, modifier = Modifier.fillMaxWidth()) {
+                    PrefSwitch(
+                        key = "auto_gift_enable",
+                        title = "自动抢礼物（ECS）",
+                        summary = "重启微信后生效，默认关闭",
+                        icon = MaterialSymbols.Outlined.Volunteer_activism,
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
     }
 }
