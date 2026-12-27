@@ -224,6 +224,15 @@ fun SettingsPager(
                     icon = MaterialSymbols.Outlined.Article,
                     onClick = onOpenAi,
                 )
+            }
+        }
+
+        // 实验室下方：上游 Hchat 同步新增功能
+        item {
+            SoftCard(
+                contentPadding = 0,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 PrefSwitch(
                     key = "legacy_chat_input_restore",
                     title = "恢复旧版聊天输入框",
