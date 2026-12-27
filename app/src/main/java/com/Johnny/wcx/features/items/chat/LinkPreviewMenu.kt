@@ -45,9 +45,7 @@ import com.Johnny.wcx.utils.serialization.XmlUtils
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Download
 import h.Hchat.hooks.api.core.WeChatApis
-import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.linkparse.LinkParseResolver
-import h.Hchat.hooks.api.core.WeChatApis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -196,19 +194,13 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
 
     /** 仅用户点「发送」时调用；图片优先走原字节发送，保住 GIF/PNG 动图。 */
     private suspend fun send(talker: String, media: LinkParseResolver.ParsedMedia): Boolean {
-        val ready = WeMessageApi.awaitSendReady()
-        if (!ready) WeLogger.w(TAG, "awaitSendReady 未就绪，直接尝试发送链路")
+        if (!WeMessageApi.awaitSendReady()) return false
         return when (media) {
             is LinkParseResolver.ParsedMedia.Video -> {
-                val viaLinkParse = runCatching {
-                    LinkParseFeature.sendVideo(talker, media.file.absolutePath)
-                }.onFailure { WeLogger.w(TAG, "LinkParseFeature.sendVideo 失败", it) }.getOrDefault(false)
-                val viaHchat = viaLinkParse || runCatching {
+                val viaHchat = runCatching {
                     WeChatApis.media()?.videos()?.send(talker, media.file.absolutePath) ?: false
-                }.onFailure { WeLogger.w(TAG, "WeChatVideoApi.send 失败", it) }.getOrDefault(false)
-                val ok = viaHchat || WeMessageApi.sendVideo(talker, media.file.absolutePath)
-                WeLogger.i(TAG, "发送解析视频 result=$ok ready=$ready linkParse=$viaLinkParse hchat=$viaHchat")
-                ok
+                }.getOrDefault(false)
+                viaHchat || WeMessageApi.sendVideo(talker, media.file.absolutePath)
             }
             is LinkParseResolver.ParsedMedia.Images -> {
                 media.files.all { file ->
