@@ -13,18 +13,28 @@ object LinkParseResolver {
         data class Images(val files: List<File>) : ParsedMedia
     }
 
+    /** 对外只暴露纯数据，避免 public API 泄漏包内 internal 类型。 */
+    data class LinkMatch(val platform: String, val url: String, val requiresRedirect: Boolean)
+
     /** 识别文本里的抖音/小红书公开作品链接；同包内直接复用原有的严格 URL 校验。 */
-    fun findMatch(text: String): WorkLinkMatcher.Match? = WorkLinkMatcher.find(text)
+    fun findMatch(text: String): LinkMatch? = WorkLinkMatcher.find(text)?.let {
+        LinkMatch(it.platform.name, it.url, it.requiresRedirect)
+    }
 
     /** 同步解析并下载，需在 IO 线程调用；失败返回 null，不留半截文件。 */
-    fun resolve(match: WorkLinkMatcher.Match, cacheDir: File): ParsedMedia? {
+    fun resolve(match: LinkMatch, cacheDir: File): ParsedMedia? {
+        val internalMatch = WorkLinkMatcher.Match(
+            WorkLinkMatcher.Platform.valueOf(match.platform),
+            match.url,
+            match.requiresRedirect,
+        )
         val dir = File(cacheDir, "link_preview").apply { mkdirs() }
-        return when (val resolution = WorkVideoClient().resolve(match)) {
+        return when (val resolution = WorkVideoClient().resolve(internalMatch)) {
             is WorkResolution.Video -> {
                 val target = File(dir, "video_${System.currentTimeMillis()}_${System.nanoTime()}.mp4")
                 val client = WorkVideoClient()
                 for (url in resolution.candidates) {
-                    if (client.download(url, match.platform, target)) return ParsedMedia.Video(target)
+                    if (client.download(url, internalMatch.platform, target)) return ParsedMedia.Video(target)
                 }
                 null
             }
@@ -33,7 +43,7 @@ object LinkParseResolver {
                 val files = ArrayList<File>(resolution.images.size)
                 resolution.images.take(WorkImageExtractor.MAX_IMAGES).forEachIndexed { index, source ->
                     val base = File(dir, "image_${System.currentTimeMillis()}_${System.nanoTime()}_$index")
-                    client.download(source, match.platform, base)?.let { files += it.file }
+                    client.download(source, internalMatch.platform, base)?.let { files += it.file }
                 }
                 files.takeIf { it.isNotEmpty() }?.let { ParsedMedia.Images(it) }
             }
