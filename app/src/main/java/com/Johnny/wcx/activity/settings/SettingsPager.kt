@@ -1582,8 +1582,8 @@ internal fun LabScreen(
                         onClick = onOpenAi,
                     )
                     PrefArrow(
-                        title = "链接解析（自动模式）",
-                        summary = "自动解析设置；手动解析直接长按消息点「解析」即可",
+                        title = "链接解析",
+                        summary = "识别抖音、小红书公开作品链接",
                         icon = MaterialSymbols.Outlined.Public,
                         onClick = {
                             h.Hchat.ui.miuix.MiuixSettingsPage.showFeature(

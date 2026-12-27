@@ -66,6 +66,18 @@ internal class LinkParseRuntime(private val context: FeatureContext) {
         val file: File
     )
 
+    /** 供长按预览页「发送」复用：与自动解析完全相同的视频发送链路（含新版微信发送器）。 */
+    @Synchronized
+    fun sendVideoNow(talker: String, path: String): Boolean {
+        val videos = WeChatApis.media()?.videos() ?: return false
+        return if (videos.canSendSilently()) {
+            videos.send(talker, path)
+        } else {
+            val sender = modern ?: WeChatModernVideoSender(context, videos).also { modern = it }
+            sender.send(talker, path)
+        }
+    }
+
     fun install(track: (Any) -> Unit) {
         cleaner.scheduleWithFixedDelay({
             runCatching {

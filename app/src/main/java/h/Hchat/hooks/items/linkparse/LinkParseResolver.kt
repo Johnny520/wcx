@@ -16,6 +16,9 @@ object LinkParseResolver {
     /** 对外只暴露纯数据，避免 public API 泄漏包内 internal 类型。 */
     data class LinkMatch(val platform: String, val url: String, val requiresRedirect: Boolean)
 
+    /** 总开关状态；关掉后长按菜单也不显示「解析」。 */
+    fun isEnabled(context: android.content.Context): Boolean = LinkParseSettings(context).enabled()
+
     /** 识别文本里的抖音/小红书公开作品链接；同包内直接复用原有的严格 URL 校验。 */
     fun findMatch(text: String): LinkMatch? = WorkLinkMatcher.find(text)?.let {
         LinkMatch(it.platform.name, it.url, it.requiresRedirect)

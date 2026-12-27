@@ -6,11 +6,9 @@ import android.widget.VideoView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
+import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.api.core.models.MessageInfo
 import com.Johnny.wcx.features.api.core.models.MessageType
 import com.Johnny.wcx.features.api.ui.WeChatMessageContextMenuApi
@@ -45,9 +44,12 @@ import com.Johnny.wcx.utils.android.showToastSuspend
 import com.Johnny.wcx.utils.serialization.XmlUtils
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Download
+import h.Hchat.hooks.api.core.WeChatApis
+import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.linkparse.LinkParseResolver
-import java.io.File
+import h.Hchat.hooks.api.core.WeChatApis
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,13 +57,13 @@ import kotlinx.coroutines.withContext
  * 聊天消息长按「解析」：私聊、群聊都可用。
  *
  * 长按含抖音/小红书公开作品链接的消息（自己发的或别人发的都可以）→ 弹出解析预览，
- * 可播放视频 / 查看动图原图（GIF、PNG）、静音、保存视频或音频，
- * 觉得合适再点「发送视频 / 发送音频 / 发送图片」发到当前会话；取消就什么都不会发出去。
+ * 可播放视频 / 查看动图原图（GIF、PNG），觉得合适再点「发送」发到当前会话；
+ * 不点发送就什么都不会发出去，也不依赖自动监听开关。
  */
 @Feature(
     name = "链接解析预览",
     categories = ["聊天"],
-    description = "长按含抖音/小红书链接的消息，预览播放、保存视频或音频，确认后再发送到当前聊天",
+    description = "长按含抖音/小红书链接的消息，解析预览媒体（含动图与视频），确认后再发送到当前聊天",
 )
 object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsProvider {
 
@@ -84,7 +86,9 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
             text = "解析",
             drawable = ChatInfoIcon,
             imageVector = MaterialSymbols.Outlined.Download,
-            isSupported = { message -> extractMatch(message) != null },
+            isSupported = { message ->
+                LinkParseResolver.isEnabled(HostInfo.application) && extractMatch(message) != null
+            },
             multiSelect = WeChatMessageContextMenuApi.MultiSelectSupport.Unsupported,
         ) { view, _, message ->
             val match = extractMatch(message) ?: return@MenuItem
@@ -94,24 +98,18 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
                 var loading by remember { mutableStateOf(true) }
                 var error by remember { mutableStateOf<String?>(null) }
                 var media by remember { mutableStateOf<LinkParseResolver.ParsedMedia?>(null) }
-                var audio by remember { mutableStateOf<File?>(null) }
                 var imageIndex by remember { mutableIntStateOf(0) }
-                var muted by remember { mutableStateOf(false) }
-                var busy by remember { mutableStateOf(false) }
+                var sending by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
 
                 LaunchedEffect(match.url) {
                     withContext(Dispatchers.IO) {
                         val result = runCatching {
-                            val parsed = LinkParseResolver.resolve(match, HostInfo.application.cacheDir)
-                            val audioFile = (parsed as? LinkParseResolver.ParsedMedia.Video)
-                                ?.let { LinkMediaActions.extractAudio(it.file) }
-                            parsed to audioFile
+                            LinkParseResolver.resolve(match, HostInfo.application.cacheDir)
                         }
                         withContext(Dispatchers.Main) {
-                            result.onSuccess { (parsed, audioFile) ->
+                            result.onSuccess { parsed ->
                                 media = parsed
-                                audio = audioFile
                                 if (parsed == null) error = "没有解析出可播放的内容，链接可能已失效或需要登录"
                             }.onFailure { t ->
                                 WeLogger.w(TAG, "链接解析预览失败", t)
@@ -126,9 +124,7 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
                     title = { Text("链接解析预览") },
                     text = {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -136,65 +132,17 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
                                 loading -> CircularProgressIndicator()
                                 error != null -> Text(error.orEmpty())
                                 else -> when (val parsed = media) {
-                                    is LinkParseResolver.ParsedMedia.Video -> {
-                                        VideoPreview(parsed.file.absolutePath, muted) { muted = it }
-                                        ActionRow(enabled = !busy) {
-                                            TextButton(onClick = {
-                                                busy = true
-                                                scope.launch(Dispatchers.IO) {
-                                                    val ok = runCatching {
-                                                        LinkMediaActions.saveVideo(view.context, parsed.file)
-                                                    }.getOrDefault(false)
-                                                    showToastSuspend(view.context, if (ok) "视频已保存" else "保存失败")
-                                                    withContext(Dispatchers.Main) { busy = false }
-                                                }
-                                            }) { Text("保存视频") }
-                                            val audioFile = audio
-                                            if (audioFile != null) {
-                                                TextButton(onClick = {
-                                                    busy = true
-                                                    scope.launch(Dispatchers.IO) {
-                                                        val ok = runCatching {
-                                                            LinkMediaActions.saveAudio(view.context, audioFile)
-                                                        }.getOrDefault(false)
-                                                        showToastSuspend(view.context, if (ok) "音频已保存" else "保存失败")
-                                                        withContext(Dispatchers.Main) { busy = false }
-                                                    }
-                                                }) { Text("保存音频") }
-                                            }
-                                        }
-                                        ActionRow(enabled = !busy) {
-                                            Button(onClick = {
-                                                busy = true
-                                                scope.launch(Dispatchers.IO) {
-                                                    val ok = runCatching {
-                                                        LinkMediaActions.sendVideo(talker, parsed.file)
-                                                    }.getOrDefault(false)
-                                                    showToastSuspend(view.context, if (ok) "视频已发送" else "发送失败")
-                                                    if (ok) onDismiss() else withContext(Dispatchers.Main) { busy = false }
-                                                }
-                                            }) { Text("发送视频") }
-                                            val audioFile = audio
-                                            if (audioFile != null) {
-                                                Button(onClick = {
-                                                    busy = true
-                                                    scope.launch(Dispatchers.IO) {
-                                                        val ok = runCatching {
-                                                            LinkMediaActions.sendAudio(talker, audioFile)
-                                                        }.getOrDefault(false)
-                                                        showToastSuspend(view.context, if (ok) "音频已发送" else "发送失败")
-                                                        if (ok) onDismiss() else withContext(Dispatchers.Main) { busy = false }
-                                                    }
-                                                }) { Text("发送音频") }
-                                            }
-                                        }
-                                    }
+                                    is LinkParseResolver.ParsedMedia.Video -> VideoPreview(parsed.file.absolutePath)
                                     is LinkParseResolver.ParsedMedia.Images -> {
                                         val files = parsed.files
                                         val index = imageIndex.coerceIn(0, files.lastIndex)
                                         ImagePreview(files[index].absolutePath)
                                         if (files.size > 1) {
-                                            ActionRow {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
                                                 TextButton(onClick = { imageIndex = (index - 1 + files.size) % files.size }) {
                                                     Text("上一张")
                                                 }
@@ -204,26 +152,31 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
                                                 }
                                             }
                                         }
-                                        ActionRow(enabled = !busy) {
-                                            Button(onClick = {
-                                                busy = true
-                                                scope.launch(Dispatchers.IO) {
-                                                    val ok = files.all { file ->
-                                                        runCatching { LinkMediaActions.sendImage(talker, file) }
-                                                            .getOrDefault(false)
-                                                    }
-                                                    showToastSuspend(view.context, if (ok) "图片已发送" else "发送失败")
-                                                    if (ok) onDismiss() else withContext(Dispatchers.Main) { busy = false }
-                                                }
-                                            }) { Text("发送图片") }
-                                        }
                                     }
                                     null -> Unit
                                 }
                             }
                         }
                     },
-                    dismissButton = { TextButton(onDismiss) { Text("关闭") } },
+                    confirmButton = {
+                        val parsed = media
+                        if (parsed != null && !sending) {
+                            Button(onClick = {
+                                sending = true
+                                val context = view.context
+                                scope.launch(Dispatchers.IO) {
+                                    val ok = runCatching { send(talker, parsed) }
+                                        .onFailure { WeLogger.e(TAG, "发送解析媒体失败", it) }
+                                        .getOrDefault(false)
+                                    showToastSuspend(context, if (ok) "已发送到当前聊天" else "发送失败，请稍后重试")
+                                    if (ok) onDismiss() else withContext(Dispatchers.Main) { sending = false }
+                                }
+                            }) { Text("发送") }
+                        } else if (sending) {
+                            Text("发送中…", modifier = Modifier.padding(horizontal = 8.dp))
+                        }
+                    },
+                    dismissButton = { TextButton(onDismiss) { Text("取消") } },
                     fillHeight = true,
                 )
             }
@@ -241,17 +194,33 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
         text.takeIf { it.isNotBlank() }?.let { LinkParseResolver.findMatch(it) }
     }
 
-    @Composable
-    private fun ActionRow(
-        enabled: Boolean = true,
-        content: @Composable RowScope.() -> Unit,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
+    /** 仅用户点「发送」时调用；图片优先走原字节发送，保住 GIF/PNG 动图。 */
+    private suspend fun send(talker: String, media: LinkParseResolver.ParsedMedia): Boolean {
+        val ready = WeMessageApi.awaitSendReady()
+        if (!ready) WeLogger.w(TAG, "awaitSendReady 未就绪，直接尝试发送链路")
+        return when (media) {
+            is LinkParseResolver.ParsedMedia.Video -> {
+                val viaLinkParse = runCatching {
+                    LinkParseFeature.sendVideo(talker, media.file.absolutePath)
+                }.onFailure { WeLogger.w(TAG, "LinkParseFeature.sendVideo 失败", it) }.getOrDefault(false)
+                val viaHchat = viaLinkParse || runCatching {
+                    WeChatApis.media()?.videos()?.send(talker, media.file.absolutePath) ?: false
+                }.onFailure { WeLogger.w(TAG, "WeChatVideoApi.send 失败", it) }.getOrDefault(false)
+                val ok = viaHchat || WeMessageApi.sendVideo(talker, media.file.absolutePath)
+                WeLogger.i(TAG, "发送解析视频 result=$ok ready=$ready linkParse=$viaLinkParse hchat=$viaHchat")
+                ok
+            }
+            is LinkParseResolver.ParsedMedia.Images -> {
+                media.files.all { file ->
+                    val viaHchat = runCatching {
+                        WeChatApis.media()?.images()?.sendOriginal(talker, file.absolutePath) ?: false
+                    }.getOrDefault(false)
+                    val ok = viaHchat || WeMessageApi.sendImage(talker, file.absolutePath)
+                    if (media.files.size > 1) delay(300L)
+                    ok
+                }
+            }
+        }
     }
 
     @Composable
@@ -263,47 +232,31 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 420.dp),
+                .heightIn(max = 460.dp),
         )
     }
 
     @Composable
-    private fun VideoPreview(path: String, muted: Boolean, onMuteChange: (Boolean) -> Unit) {
-        var mediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        )
-                        setVideoPath(path)
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener { mp ->
-                            mediaPlayer = mp
-                            mp.setVolume(if (muted) 0f else 1f, if (muted) 0f else 1f)
-                            mp.start()
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                onRelease = { it.stopPlayback(); mediaPlayer = null },
-            )
-            TextButton(onClick = {
-                val next = !muted
-                onMuteChange(next)
-                val volume = if (next) 0f else 1f
-                mediaPlayer?.setVolume(volume, volume)
-            }) { Text(if (muted) "取消静音" else "静音") }
-        }
+    private fun VideoPreview(path: String) {
+        val context = LocalContext.current
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                    setVideoPath(path)
+                    val controller = MediaController(ctx)
+                    controller.setAnchorView(this)
+                    setMediaController(controller)
+                    setOnPreparedListener { it.start() }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp),
+            onRelease = { it.stopPlayback() },
+        )
     }
 }
