@@ -2,6 +2,8 @@ package h.Hchat.ui.miuix
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,7 +51,7 @@ internal fun LinkParseMiuixPage(context: Context, provider: FeatureSettingsProvi
                 color = MiuixTheme.colorScheme.primary,
                 modifier = Modifier
                     .padding(end = 12.dp)
-                    .responsiveTap { showHelp = true },
+                    .responsiveTap(onClick = { showHelp = true }),
             )
         },
         bottomBar = { BottomActionBar("返回", onBack) },

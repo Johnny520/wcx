@@ -269,7 +269,7 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
 
     @Composable
     private fun VideoPreview(path: String, muted: Boolean, onMuteChange: (Boolean) -> Unit) {
-        var player by remember { mutableStateOf<VideoView?>(null) }
+        var mediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -286,23 +286,23 @@ object LinkPreviewMenu : ApiFeature(), WeChatMessageContextMenuApi.IMenuItemsPro
                         val controller = MediaController(ctx)
                         controller.setAnchorView(this)
                         setMediaController(controller)
-                        setOnPreparedListener { mediaPlayer ->
-                            mediaPlayer.setVolume(if (muted) 0f else 1f, if (muted) 0f else 1f)
-                            mediaPlayer.start()
+                        setOnPreparedListener { mp ->
+                            mediaPlayer = mp
+                            mp.setVolume(if (muted) 0f else 1f, if (muted) 0f else 1f)
+                            mp.start()
                         }
-                        player = this
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp),
-                onRelease = { it.stopPlayback(); player = null },
+                onRelease = { it.stopPlayback(); mediaPlayer = null },
             )
             TextButton(onClick = {
                 val next = !muted
                 onMuteChange(next)
                 val volume = if (next) 0f else 1f
-                player?.setVolume(volume, volume)
+                mediaPlayer?.setVolume(volume, volume)
             }) { Text(if (muted) "取消静音" else "静音") }
         }
     }
