@@ -1560,6 +1560,7 @@ internal fun LabScreen(
     onBack: () -> Unit,
     onOpenAi: () -> Unit,
 ) {
+    val context = LocalContext.current
     PageScaffold(
         title = "实验室功能",
         largeTitle = "实验室功能",
@@ -1586,7 +1587,7 @@ internal fun LabScreen(
                         icon = MaterialSymbols.Outlined.Public,
                         onClick = {
                             h.Hchat.ui.miuix.MiuixSettingsPage.showFeature(
-                                LocalContext.current,
+                                context,
                                 h.Hchat.hooks.items.linkparse.LinkParseFeature.ID
                             )
                         },
