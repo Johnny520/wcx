@@ -1580,6 +1580,17 @@ internal fun LabScreen(
                         icon = MaterialSymbols.Outlined.Article,
                         onClick = onOpenAi,
                     )
+                    PrefArrow(
+                        title = "链接解析",
+                        summary = "抖音 / 小红书链接，支持动图原图与合并转发",
+                        icon = MaterialSymbols.Outlined.Public,
+                        onClick = {
+                            h.Hchat.ui.miuix.MiuixSettingsPage.showFeature(
+                                LocalContext.current,
+                                h.Hchat.hooks.items.linkparse.LinkParseFeature.ID
+                            )
+                        },
+                    )
                 }
             }
             item {

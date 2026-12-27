@@ -20,6 +20,7 @@ import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
@@ -132,6 +133,8 @@ object HchatBootstrap {
                             // 微信 8.0.80/8.0.81：恢复旧版聊天输入框、表情收藏上限 5000（开关在设置页，默认关）
                             LegacyChatInputFeature(),
                             EmojiCollectionLimitFeature(),
+                            // 抖音/小红书链接解析（总开关默认关，设置入口在「实验室功能」）
+                            LinkParseFeature(),
                         )
                         val allFeatures = features + glassFeatures + giftFeature
                         val initialized = ArrayList<Feature>(allFeatures.size)
