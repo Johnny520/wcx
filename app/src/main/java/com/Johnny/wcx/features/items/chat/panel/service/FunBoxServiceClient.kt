@@ -54,12 +54,20 @@ object FunBoxServiceClient {
             try {
                 callOnHost(host, operation, requestPayload, decode)
             } catch (error: Throwable) {
-                if (!isRetryableHostFailure(error)) throw error
-                WeLogger.w(TAG, "operation=$operation failed on host=$host; resolving replacement", error)
-                invalidateApiHost(host)
-                val replacement = apiHost(excludedHost = host)
-                WeLogger.i(TAG, "operation=$operation retry host=$replacement")
-                callOnHost(replacement, operation, requestPayload, decode)
+                if (isBusyServerError(error)) {
+                    // 业务层「服务器正忙」不代表节点宕机, 不清缓存, 直接换一台候选节点重试一次。
+                    val replacement = runCatching { apiHost(excludedHost = host) }.getOrNull()
+                    if (replacement.isNullOrBlank() || replacement == host) throw error
+                    WeLogger.w(TAG, "operation=$operation server busy on host=$host; retrying host=$replacement")
+                    callOnHost(replacement, operation, requestPayload, decode)
+                } else {
+                    if (!isRetryableHostFailure(error)) throw error
+                    WeLogger.w(TAG, "operation=$operation failed on host=$host; resolving replacement", error)
+                    invalidateApiHost(host)
+                    val replacement = apiHost(excludedHost = host)
+                    WeLogger.i(TAG, "operation=$operation retry host=$replacement")
+                    callOnHost(replacement, operation, requestPayload, decode)
+                }
             }
         }.onSuccess {
             WeLogger.i(TAG, "operation=$operation completed")
@@ -316,6 +324,11 @@ object FunBoxServiceClient {
         val calendar = Calendar.getInstance()
         return (System.currentTimeMillis() / 1000L * calendar.get(Calendar.HOUR_OF_DAY) +
                 calendar.get(Calendar.DAY_OF_YEAR)).toString()
+    }
+
+    private fun isBusyServerError(error: Throwable): Boolean {
+        val message = error.message.orEmpty()
+        return message.contains("服务器正忙") || message.contains("服务器繁忙")
     }
 
     private fun isRetryableHostFailure(error: Throwable): Boolean = when (error) {
