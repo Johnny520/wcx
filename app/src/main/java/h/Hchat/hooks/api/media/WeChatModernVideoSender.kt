@@ -96,7 +96,7 @@ internal class WeChatModernVideoSender(
         val task = DexMethodCache.loadConstructor(methodPrefs, runtimeKey, loader, CACHE_TASK)
         val crossParams = DexMethodCache.loadConstructor(methodPrefs, runtimeKey, loader, CACHE_CROSS_PARAMS)
         val owner = resolveOwner(submit.declaringClass) ?: return null
-        return validateBindings(params, element, task, factory, submit, owner, crossParams)
+        return validateBindings(params, params.parameterTypes[1], task, factory, submit, owner, crossParams)
     }
 
     private fun discover(): Bindings? {
@@ -212,7 +212,7 @@ internal class WeChatModernVideoSender(
     }
 
     private fun newDefaultInstance(constructor: Constructor<*>): Any? = runCatching {
-        val args = constructor.parameterTypes.map { type ->
+        val args: Array<Any?> = constructor.parameterTypes.map<Any?> { type ->
             when (type) {
                 Boolean::class.javaPrimitiveType -> false
                 Int::class.javaPrimitiveType -> 0
