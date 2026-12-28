@@ -212,7 +212,7 @@ internal class WeChatModernVideoSender(
     }
 
     private fun newDefaultInstance(constructor: Constructor<*>): Any? = runCatching {
-        val args: Array<Any?> = constructor.parameterTypes.map<Any?> { type ->
+        val args: Array<Any?> = constructor.parameterTypes.map<Class<*>, Any?> { type ->
             when (type) {
                 Boolean::class.javaPrimitiveType -> false
                 Int::class.javaPrimitiveType -> 0
