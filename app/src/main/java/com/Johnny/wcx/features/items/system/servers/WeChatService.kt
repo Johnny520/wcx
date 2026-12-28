@@ -525,16 +525,24 @@ object WeChatService {
                 val content = if (isText) msg.content else "<type:$typeStr>"
                 sender to content
             }
-            MessageInfo(sender, content, typeStr, formatMessageTime(msg.createTime), msg.createTime * 1000L)
+            MessageInfo(sender, content, typeStr, formatMessageTime(msg.createTime), if (WeDatabaseApi.messageTimeScale() == 1000L) msg.createTime else msg.createTime * 1000L)
         }
         return Result.Success(messages)
     }
 
     private val messageTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
-    /** 微信 message 表 createTime 是秒级；格式化为本地时间字符串供 API/MCP 消费者阅读。 */
-    private fun formatMessageTime(createTimeSeconds: Long): String =
-        if (createTimeSeconds <= 0) "" else messageTimeFormat.format(Date(createTimeSeconds * 1000L))
+    /**
+     * 把 message 表的 createTime 格式化为本地时间字符串。
+     * 微信 8.0.80 起 createTime 存的是毫秒，旧版是秒；[WeDatabaseApi.messageTimeScale] 会探测实际单位（返回 1000 或 1），
+     * 这里按它换算成毫秒，避免把毫秒再乘 1000 显示成 58834 年。
+     */
+    private fun formatMessageTime(createTimeRaw: Long): String {
+        if (createTimeRaw <= 0) return ""
+        val scale = WeDatabaseApi.messageTimeScale()          // 1000 = 库里是毫秒；1 = 库里是秒
+        val millis = if (scale == 1000L) createTimeRaw else createTimeRaw * 1000L
+        return messageTimeFormat.format(Date(millis))
+    }
 
     fun listGroupMembers(groupId: String): Result<List<ContactInfo>> =
         Result.Success(WeDatabaseApi.getGroupMembers(groupId).map {
