@@ -79,6 +79,7 @@ internal class LinkParseRuntime(private val context: FeatureContext) {
         if (legacy) return true
         val sender = modern ?: WeChatModernVideoSender(context, videos).also { modern = it }
         val ok = runCatching { sender.send(talker, path) }.getOrDefault(false)
+        com.Johnny.wcx.utils.WeLogger.i("[Hchat:LinkParse]", "manual_send_video legacy=$legacy modern=$ok")
         info("[Hchat:LinkParse] manual_send_video legacy=$legacy modern=$ok")
         return ok
     }
