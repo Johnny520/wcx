@@ -124,7 +124,7 @@ object EdgeTtsClient : AutoCloseable {
                     .onFailure { WeLogger.w(TAG, "correctClockSkewFromServer failed", it) }
             }
         }
-        false
+        return false
     }
 
     /** 建立一次 WebSocket 连接, 发送配置 + SSML, 把音频帧写入 output。返回是否收到音频。 */
