@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +75,7 @@ object MessageTimeEnhancements : ClickableFeature(),
     private var isAlwaysVisible by prefOption("msg_time_always_visible", false)
     private var textColorLight by prefOption("msg_time_color_light", "gray")
     private var textColorDark by prefOption("msg_time_color_dark", "gray")
+    private var position by prefOption("msg_time_position", "above")
 
     private fun getFormattedText(msgInfo: MessageInfo): String {
         var result = displayFormat
@@ -189,8 +192,9 @@ object MessageTimeEnhancements : ClickableFeature(),
             time.setPadding(time.paddingLeft, verticalPaddingPx, time.paddingRight, verticalPaddingPx)
         }
 
+        val parent = time.parent as? RelativeLayout
         val lp = time.layoutParams as? RelativeLayout.LayoutParams
-        if (lp != null) {
+        if (lp != null && parent != null) {
             val newMarginStart: Int
             val newMarginEnd: Int
             val newGravity: Int
@@ -220,17 +224,69 @@ object MessageTimeEnhancements : ClickableFeature(),
                     newGravity = Gravity.START
                 }
             }
+            // 「消息下方」：把时间排到消息内容容器之下，水平对齐规则照旧。
+            val belowAnchor = if (position == "below") findContentAnchor(tag, parent, time) else null
+            if (position == "below" && belowAnchor != null) {
+                val anchorId = ensureViewId(belowAnchor)
+                if (lp.getRule(RelativeLayout.ALIGN_PARENT_TOP) != 0) {
+                    lp.removeRule(RelativeLayout.ALIGN_PARENT_TOP)
+                    rulesChanged = true
+                }
+                if (lp.getRule(RelativeLayout.ALIGN_TOP) != 0) {
+                    lp.removeRule(RelativeLayout.ALIGN_TOP)
+                    rulesChanged = true
+                }
+                if (lp.getRule(RelativeLayout.BELOW) != anchorId) {
+                    lp.addRule(RelativeLayout.BELOW, anchorId)
+                    rulesChanged = true
+                }
+            } else if (lp.getRule(RelativeLayout.BELOW) != 0) {
+                lp.removeRule(RelativeLayout.BELOW)
+                rulesChanged = true
+            }
+            val newTopMargin = if (belowAnchor != null) verticalPaddingPx else lp.topMargin
             // 只有规则/边距/重力真的变了才写回；setter 每次都会 requestLayout，
             // 无条件写回会让 bind 后的 RecyclerView 反复重排、滚动位置漂移。
             if (rulesChanged || lp.marginStart != newMarginStart || lp.marginEnd != newMarginEnd ||
-                time.gravity != newGravity
+                lp.topMargin != newTopMargin || time.gravity != newGravity
             ) {
                 lp.marginStart = newMarginStart
                 lp.marginEnd = newMarginEnd
+                lp.topMargin = newTopMargin
                 time.gravity = newGravity
                 time.layoutParams = lp
             }
         }
+    }
+
+    private fun findContentAnchor(tag: Any, parent: RelativeLayout, time: TextView): View? {
+        // 微信 view holder 通常提供 getMainContainerView() 指向消息主体内容
+        val mainContent = runCatching {
+            tag.javaClass.methods.firstOrNull {
+                it.name == "getMainContainerView" && it.parameterCount == 0 &&
+                    View::class.java.isAssignableFrom(it.returnType)
+            }?.invoke(tag) as? View
+        }.getOrNull()
+        mainContent?.let { directChildOf(parent, it) }?.let { return it }
+        // 兜底：取父容器内面积最大的非时间子 View（通常就是消息内容容器）
+        return (0 until parent.childCount).map(parent::getChildAt)
+            .filter { it !== time && it.visibility != View.GONE && it.width > 0 && it.height > 0 }
+            .maxByOrNull { it.width.toLong() * it.height }
+    }
+
+    private fun directChildOf(parent: ViewGroup, target: View): View? {
+        var current: View? = target
+        while (current != null && current !== parent) {
+            val next = current.parent as? View ?: return null
+            if (next === parent) return current
+            current = next
+        }
+        return null
+    }
+
+    private fun ensureViewId(view: View): Int {
+        if (view.id == View.NO_ID) view.id = View.generateViewId()
+        return view.id
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -242,6 +298,7 @@ object MessageTimeEnhancements : ClickableFeature(),
             var isAlwaysVisibleInput by remember { mutableStateOf(isAlwaysVisible) }
             var textColorLightInput by remember { mutableStateOf(textColorLight) }
             var textColorDarkInput by remember { mutableStateOf(textColorDark) }
+            var positionInput by remember { mutableStateOf(position) }
             var isFocused by remember { mutableStateOf(false) }
 
             val insertPlaceholder = { placeholder: String ->
@@ -327,6 +384,30 @@ object MessageTimeEnhancements : ClickableFeature(),
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        Text("时间位置", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("above" to "消息上方", "below" to "消息下方").forEach { (value, label) ->
+                                val selected = positionInput == value
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.secondaryContainer
+                                        )
+                                        .clickable { positionInput = value }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+
                         TextField(
                             value = textColorDarkInput,
                             onValueChange = { textColorDarkInput = it },
@@ -377,6 +458,9 @@ object MessageTimeEnhancements : ClickableFeature(),
                         isAlwaysVisible = isAlwaysVisibleInput
                         textColorLight = textColorLightInput
                         textColorDark = textColorDarkInput
+                        val positionChanged = position != positionInput
+                        position = positionInput
+                        if (positionChanged) showToast(context, "已保存，重新进入聊天生效")
                         onDismiss()
                     }) { Text("确定") }
                 },
