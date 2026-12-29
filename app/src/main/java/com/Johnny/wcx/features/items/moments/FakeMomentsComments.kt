@@ -12,6 +12,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,7 +48,7 @@ import java.util.LinkedList
 /**
  * 伪评论：给朋友圈加若干条仅本机可见的评论。
  *
- * 交互：长按朋友圈 → 选好友（可多选）→ 输入内容 / 选模板 / 随机模板 → 已有伪评论时先问是否清空。
+ * 交互：长按朋友圈 → 选好友（可多选）→ 统一内容 / 每人不同 / 每人随机 → 已有伪评论时菜单显示「清除伪评论」。
  * 持久化：配置存本地（WePrefs JSON）；微信每次把 SnsObject 重新序列化写回 attrBuf 前，
  * 通过 [WeDatabaseListenerApi.IUpdateListener] 把伪评论补回去，因此刷新/重新拉取都不会丢。
  */
@@ -68,6 +69,14 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         "ci5.dk6" // 8.0.81 混淆后的候选评论项类
     )
     private const val MAX_VISIBLE_TEMPLATES = 6
+
+    // 8.0.81 中评论项类混淆为 ci5.dk6，字段名全混淆；
+    // 离线 DEX 交叉引用已确认 d=username、h=content（SnsCommentFooter.getCommentInfo 的返回类型
+    // 即该类，且第一个 String 字段 d 已被伪点赞实机验证；h 紧邻 comment_content 写入）。
+    private const val OBSCURED_COMMENT_CLASS = "ci5.dk6"
+    private val USERNAME_FIELDS = listOf("username", "userName", "user_name", "d")
+    private val CONTENT_FIELDS = listOf("content", "Content", "h")
+    private var realSampleLogged = false
 
     /** 一条伪评论配置。 */
     private data class FakeComment(
@@ -114,8 +123,17 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             MENU_ID,
             "伪评论",
             StarIcon,
-            { _, _ -> true }
+            { _, _ -> true },
+            { moment ->
+                val id = readSnsId(moment)
+                if (id != null && !configs[id].isNullOrEmpty()) "清除伪评论" else "伪评论"
+            }
         ) { moment ->
+            val snsId = readSnsId(moment)
+            if (snsId != null && !configs[snsId].isNullOrEmpty()) {
+                clearFakeComments(snsId)
+                return@MenuItem
+            }
             val snsInfo = moment.snsInfo
             if (snsInfo == null) {
                 showToast("读取朋友圈信息失败，请重试")
@@ -164,6 +182,29 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         }
     )
 
+    private fun readSnsId(moment: WeMomentsContextMenuApi.MomentsContext): Long? =
+        runCatching { moment.snsInfo?.reflekt()?.getField("field_snsId", true) as? Long }.getOrNull()
+
+    /** 清除某条朋友圈的伪评论：内存配置 + attrBuf + 刷新列表。 */
+    private fun clearFakeComments(snsId: Long) {
+        val old = configs.remove(snsId) ?: return
+        saveConfigs()
+        val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
+            val listField = runCatching { obj.javaClass.getField("CommentUserList") }.getOrNull()
+            @Suppress("UNCHECKED_CAST")
+            val list = listField?.get(obj) as? MutableList<Any>
+            if (list != null) {
+                list.removeAll { item -> old.any { matchComment(item, it) } }
+                listField.set(obj, list)
+                runCatching { obj.javaClass.getField("CommentUserListCount").set(obj, list.size) }
+                runCatching { obj.javaClass.getField("CommentCount").set(obj, list.size) }
+            }
+        }
+        refreshMomentsLists()
+        showToast(if (ok) "已清除伪评论" else "已清除配置，刷新朋友圈后生效")
+        WeLogger.i(TAG, "已清除伪评论 snsId=$snsId count=${old.size} rewriteOk=$ok")
+    }
+
     /** 已有伪评论时先问是否清空。 */
     private fun askClearFirst(
         activity: Activity,
@@ -199,7 +240,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         }
     }
 
-    /** 内容编辑框：手输 / 选模板 / 随机模板 / 存为模板。 */
+    /** 内容编辑框：统一内容 / 每人不同 / 每人随机。 */
     private fun showContentEditor(
         activity: Activity,
         snsId: Long,
@@ -209,74 +250,141 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     ) {
         val initialTemplates = loadTemplates()
         showComposeDialog(activity) {
+            var mode by remember { mutableStateOf(0) } // 0 统一 / 1 每人不同 / 2 每人随机
             var content by remember { mutableStateOf("") }
             var templateInput by remember { mutableStateOf("") }
             var templates by remember { mutableStateOf(initialTemplates) }
+            val perText = remember { mutableStateMapOf<String, String>() }
 
             AlertDialogContent(
                 title = { Text(if (names.size > 1) "伪评论（${names.size} 人）" else "伪评论") },
                 text = {
                     DefaultColumn {
-                        Text(
-                            if (names.size > 1) "以下内容会分别作为 ${names.size} 位好友的评论显示"
-                            else "以下内容会作为好友 ${names.values.firstOrNull().orEmpty()} 的评论显示",
-                            fontSize = 12.sp
-                        )
-                        OutlinedTextField(
-                            value = content,
-                            onValueChange = { content = it },
-                            label = { Text("评论内容") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (templates.isNotEmpty()) {
-                            Text("模板（点一下填入）", fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                            templates.take(MAX_VISIBLE_TEMPLATES).forEach { t ->
+                        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "统一内容", 1 to "每人不同", 2 to "每人随机").forEach { (value, label) ->
+                                val selected = mode == value
                                 Text(
-                                    "· $t",
-                                    fontSize = 14.sp,
+                                    label,
+                                    fontSize = 12.sp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { content = t }
-                                        .padding(vertical = 6.dp)
+                                        .clickable { mode = value }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    color = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.primary
+                                    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Button(onClick = { content = templates.random() }) { Text("随机模板") }
                         }
                         HorizontalDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            OutlinedTextField(
-                                value = templateInput,
-                                onValueChange = { templateInput = it },
-                                label = { Text("新增模板") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Button(onClick = {
-                                val t = templateInput.trim()
-                                when {
-                                    t.isEmpty() -> showToast("模板不能为空")
-                                    templates.contains(t) -> showToast("模板已存在")
-                                    else -> {
-                                        templates = templates + t
-                                        saveTemplates(templates)
-                                        templateInput = ""
-                                        showToast("已保存模板")
+
+                        when (mode) {
+                            0 -> {
+                                Text(
+                                    if (names.size > 1) "所有人使用同一条评论内容"
+                                    else "以下内容会作为好友 ${names.values.firstOrNull().orEmpty()} 的评论显示",
+                                    fontSize = 12.sp
+                                )
+                                OutlinedTextField(
+                                    value = content,
+                                    onValueChange = { content = it },
+                                    label = { Text("评论内容") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (templates.isNotEmpty()) {
+                                    Text("模板（点一下填入）", fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                                    templates.take(MAX_VISIBLE_TEMPLATES).forEach { t ->
+                                        Text(
+                                            "· $t",
+                                            fontSize = 14.sp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { content = t }
+                                                .padding(vertical = 6.dp)
+                                        )
+                                    }
+                                    Button(onClick = { content = templates.random() }) { Text("随机模板") }
+                                }
+                                HorizontalDivider()
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedTextField(
+                                        value = templateInput,
+                                        onValueChange = { templateInput = it },
+                                        label = { Text("新增模板") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(onClick = {
+                                        val t = templateInput.trim()
+                                        when {
+                                            t.isEmpty() -> showToast("模板不能为空")
+                                            templates.contains(t) -> showToast("模板已存在")
+                                            else -> {
+                                                templates = templates + t
+                                                saveTemplates(templates)
+                                                templateInput = ""
+                                                showToast("已保存模板")
+                                            }
+                                        }
+                                    }) { Text("存为模板") }
+                                }
+                            }
+                            1 -> {
+                                Text("为每位好友分别填写不同内容（留空的跳过）", fontSize = 12.sp)
+                                names.forEach { (wxId, name) ->
+                                    OutlinedTextField(
+                                        value = perText[wxId].orEmpty(),
+                                        onValueChange = { perText[wxId] = it },
+                                        label = { Text(name) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                            2 -> {
+                                Text("每位好友从下面模板中随机获得一条不同内容", fontSize = 12.sp)
+                                if (templates.isEmpty()) {
+                                    Text("还没有模板，请先在「统一内容」里添加", fontSize = 13.sp)
+                                } else {
+                                    templates.take(MAX_VISIBLE_TEMPLATES).forEach { t ->
+                                        Text("· $t", fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
                                     }
                                 }
-                            }) { Text("存为模板") }
+                            }
                         }
                     }
                 },
                 confirmButton = {
                     Button(onClick = {
-                        val text = content.trim()
-                        if (text.isEmpty()) {
-                            showToast("请输入评论内容")
-                        } else {
-                            onDismiss()
-                            applyComments(activity, snsId, existing, names, text, clearFirst)
+                        val contents = when (mode) {
+                            0 -> {
+                                val text = content.trim()
+                                if (text.isEmpty()) {
+                                    showToast("请输入评论内容")
+                                    return@Button
+                                }
+                                names.keys.associateWith { text }
+                            }
+                            1 -> names.keys.mapNotNull { wxId ->
+                                perText[wxId]?.trim()?.takeIf { it.isNotEmpty() }?.let { wxId to it }
+                            }.toMap().also {
+                                if (it.isEmpty()) {
+                                    showToast("请至少填写一条评论内容")
+                                    return@Button
+                                }
+                            }
+                            else -> {
+                                if (templates.isEmpty()) {
+                                    showToast("请先添加模板")
+                                    return@Button
+                                }
+                                val pool = mutableListOf<String>()
+                                names.keys.associateWith {
+                                    if (pool.isEmpty()) pool.addAll(templates.shuffled())
+                                    pool.removeAt(0)
+                                }
+                            }
                         }
+                        onDismiss()
+                        applyComments(activity, snsId, existing, names, contents, clearFirst)
                     }) { Text("添加") }
                 },
                 dismissButton = {
@@ -292,17 +400,18 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         snsId: Long,
         existing: List<FakeComment>,
         names: LinkedHashMap<String, String>,
-        content: String,
+        contents: Map<String, String>,
         clearFirst: Boolean
     ) {
         val list = if (clearFirst) mutableListOf() else existing.toMutableList()
+        val before = list.size
         val now = (System.currentTimeMillis() / 1000L).toInt()
-        names.forEach { (wxId, name) ->
-            if (list.none { it.wxId == wxId && it.content == content }) {
-                list.add(FakeComment(wxId, name, content, now))
+        contents.forEach { (wxId, text) ->
+            if (list.none { it.wxId == wxId && it.content == text }) {
+                list.add(FakeComment(wxId, names[wxId] ?: wxId, text, now))
             }
         }
-        if (list.isEmpty()) {
+        if (list.size == before) {
             showToast("没有可添加的伪评论")
             return
         }
@@ -313,9 +422,10 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             injectComments(obj, list)
         }
         refreshMomentsLists()
+        val added = list.size - before
         if (ok) {
-            showToast("已添加 ${list.size} 条伪评论")
-            WeLogger.i(TAG, "已添加伪评论 snsId=$snsId count=${list.size} clearFirst=$clearFirst")
+            showToast("已添加 $added 条伪评论")
+            WeLogger.i(TAG, "已添加伪评论 snsId=$snsId added=$added total=${list.size} clearFirst=$clearFirst")
         } else {
             showToast("配置已保存，刷新朋友圈后生效")
             WeLogger.w(TAG, "即时落库失败，配置已保存 snsId=$snsId")
@@ -340,6 +450,18 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
 
     private fun injectOnWrite(tableName: String, values: ContentValues) = runCatching {
         if (tableName != "SnsInfo") return@runCatching
+        // 尚未采到真机评论样本时，借 SnsInfo 写库做一次只读探测（采到后零开销）
+        if (!realSampleLogged) {
+            val buf0 = values.get("attrBuf") as? ByteArray
+            val m0 = parseFromMethod
+            if (buf0 != null && m0 != null) {
+                runCatching {
+                    val probe = SnsObject()
+                    m0.invoke(probe, buf0)
+                    inspectRealComments(probe)
+                }
+            }
+        }
         val snsId = values.get("snsId") as? Long ?: return@runCatching
         val list = configs[snsId] ?: return@runCatching
         if (list.isEmpty()) return@runCatching
@@ -377,9 +499,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     }
 
     private fun matchComment(item: Any, fc: FakeComment): Boolean {
-        val user = readString(item, listOf("username", "userName", "user_name")) ?: return false
+        val user = readString(item, USERNAME_FIELDS) ?: return false
         if (user != fc.wxId) return false
-        val text = readString(item, listOf("content", "Content")) ?: return false
+        val text = readString(item, CONTENT_FIELDS) ?: return false
         return text == fc.content
     }
 
@@ -391,16 +513,42 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             WeLogger.w(TAG, "构造 SnsCommentInfo 失败")
             return null
         }
-        val userOk = setStringField(item, listOf("username", "userName", "user_name"), fc.wxId)
-        val contentOk = setStringField(item, listOf("content", "Content"), fc.content)
+        val userOk = setStringField(item, USERNAME_FIELDS, fc.wxId)
+        val contentOk = setStringField(item, CONTENT_FIELDS, fc.content)
         if (!userOk || !contentOk) {
             WeLogger.w(TAG, "评论项字段结构已变更，跳过写入伪评论以避免写入空对象")
             return null
         }
-        setStringField(item, listOf("nickname", "nickName"), fc.name)
-        setLongField(item, listOf("createTime", "create_time", "CreateTime"), fc.createTime.toLong())
-        setIntField(item, listOf("commentId", "comment_id"), (System.nanoTime() and 0x7FFFFFFF).toInt())
+        if (commentCls?.name != OBSCURED_COMMENT_CLASS) {
+            setStringField(item, listOf("nickname", "nickName"), fc.name)
+            setLongField(item, listOf("createTime", "create_time", "CreateTime"), fc.createTime.toLong())
+            setIntField(item, listOf("commentId", "comment_id"), (System.nanoTime() and 0x7FFFFFFF).toInt())
+        }
         return item
+    }
+
+    /**
+     * 真机评论字段取证：微信写库时若 CommentUserList 里有真实评论，打印一条字段样本，
+     * 便于后续微信混淆改名时精确对齐 username/content/nickname/createTime 字段。
+     * 只打一次，不改动数据，也不打印完整正文。
+     */
+    private fun inspectRealComments(obj: SnsObject) {
+        if (realSampleLogged) return
+        val listField = runCatching { obj.javaClass.getField("CommentUserList") }.getOrNull() ?: return
+        val first = (runCatching { listField.get(obj) as? List<*> }.getOrNull() ?: return).firstOrNull() ?: return
+        realSampleLogged = true
+        val sample = first.javaClass.declaredFields.joinToString(", ") { f ->
+            runCatching {
+                f.isAccessible = true
+                val v = f.get(first)
+                val text = when (v) {
+                    is String -> v.take(40)
+                    else -> v?.toString()?.take(24) ?: "null"
+                }
+                "${f.name}(${f.type.simpleName})=$text"
+            }.getOrDefault("${f.name}=?")
+        }
+        WeLogger.i(TAG, "真实评论项字段样本[${first.javaClass.name}]: $sample")
     }
 
     // ── 反射工具 ───────────────────────────────────────────────
@@ -510,7 +658,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
      * 改库后朋友圈列表不会自己刷新（微信只在收到服务端回包时重建列表）。
      * 这里遍历所有存活 Activity，对朋友圈相关页调一次 notifyDataSetChanged。
      */
-    private fun refreshMomentsLists() {
+    internal fun refreshMomentsLists() {
         runCatching {
             val atCls = Class.forName("android.app.ActivityThread")
             val current = atCls.getMethod("currentActivityThread").invoke(null) ?: return

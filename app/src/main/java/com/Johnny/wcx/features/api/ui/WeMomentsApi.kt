@@ -1019,10 +1019,20 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
                 WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: attrBuf 为空")
                 return false
             }
-            // parseFrom 是 protobuf 父类的静态方法，Kotlin 不能通过 SnsObject 子类名调用，只能反射。
+            // 8.0.81 的 parseFrom 可能不在 public 方法表里（受保护/包可见/位于父类），
+            // getMethod 会抛 NoSuchMethodException。逐层扫描并显式 setAccessible。
             val obj = runCatching {
-                SnsObject::class.java.getMethod("parseFrom", ByteArray::class.java)
-                    .invoke(null, raw) as? SnsObject
+                var c: Class<*>? = SnsObject::class.java
+                var m: java.lang.reflect.Method? = null
+                while (c != null && m == null) {
+                    m = c.declaredMethods.firstOrNull {
+                        it.name == "parseFrom" &&
+                            it.parameterTypes.contentEquals(arrayOf(ByteArray::class.java)) &&
+                            java.lang.reflect.Modifier.isStatic(it.modifiers)
+                    }
+                    c = c.superclass
+                }
+                m?.apply { isAccessible = true }?.invoke(null, raw) as? SnsObject
             }.getOrNull() ?: run {
                 WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败")
                 return false
