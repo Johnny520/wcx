@@ -2,7 +2,6 @@ package h.Hchat.dexkit;
 
 import h.Hchat.dexkit.DexFinder;
 
-import org.luckypray.dexkit.DexKitBridge;
 
 /**
  * 共享 DexKit 实例持有者。
@@ -16,12 +15,12 @@ public final class DexBridgeHolder {
 
     private static final String TAG = "[Hchat:DexBridgeHolder]";
 
-    private final DexKitBridge dexKitBridge;
+    private final DexKitQueryBridge dexKitBridge;
     private final DexFinder dexFinder;
     private final ClassLoader hostClassLoader;
     private final String apkPath;
 
-    public DexBridgeHolder(DexKitBridge dexKitBridge, DexFinder dexFinder,
+    public DexBridgeHolder(DexKitQueryBridge dexKitBridge, DexFinder dexFinder,
                            ClassLoader hostClassLoader, String apkPath) {
         this.dexKitBridge = dexKitBridge;
         this.dexFinder = dexFinder;
@@ -29,7 +28,7 @@ public final class DexBridgeHolder {
         this.apkPath = apkPath;
     }
 
-    public DexKitBridge getDexKitBridge() {
+    public DexKitQueryBridge getDexKitBridge() {
         return dexKitBridge;
     }
 

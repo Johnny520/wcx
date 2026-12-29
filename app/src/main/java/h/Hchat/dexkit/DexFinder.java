@@ -9,7 +9,6 @@ import h.Hchat.hooks.api.runtime.WeChatVersionApi;
 import h.Hchat.preferences.HchatStorage;
 import h.Hchat.utils.KavaReflector;
 
-import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.enums.StringMatchType;
@@ -59,7 +58,7 @@ public class DexFinder {
     private static final String NETWORK_QUEUE_LOCATOR_VERSION_KEY = "network.queue.locator.version";
     private static final String NETWORK_QUEUE_LOCATOR_VERSION = "2";
     private static final boolean VERBOSE = false;
-    private final DexKitBridge dexKit;
+    private final DexKitQueryBridge dexKit;
     private final ClassLoader classLoader;
     private final SharedPreferences cachePrefs;
     private final String runtimeCacheKey;
@@ -273,11 +272,11 @@ public class DexFinder {
     private boolean protobufLocatorResolved;
     private boolean sendTextMsgLocatorResolved;
 
-    public DexFinder(DexKitBridge dexKit, ClassLoader classLoader) {
+    public DexFinder(DexKitQueryBridge dexKit, ClassLoader classLoader) {
         this(dexKit, classLoader, null);
     }
 
-    public DexFinder(DexKitBridge dexKit, ClassLoader classLoader, Context hostContext) {
+    public DexFinder(DexKitQueryBridge dexKit, ClassLoader classLoader, Context hostContext) {
         this.dexKit = dexKit;
         this.classLoader = classLoader;
         this.cachePrefs = hostContext != null

@@ -55,7 +55,7 @@ class WeChatTabletFeature : BaseFeature() {
         }
 
         @JvmStatic
-        fun install(context: Context?, classLoader: ClassLoader?, dexKit: org.luckypray.dexkit.DexKitBridge?) {
+        fun install(context: Context?, classLoader: ClassLoader?, dexKit: h.Hchat.dexkit.DexKitQueryBridge?) {
             if (context == null || classLoader == null || dexKit == null) return
             if (!isEnabled(context)) return
             val cache = HchatStorage.preferences(context, CACHE_PREFS)
@@ -146,7 +146,7 @@ class WeChatTabletFeature : BaseFeature() {
             context: Context,
             cache: SharedPreferences,
             runtimeKey: String,
-            dexKit: org.luckypray.dexkit.DexKitBridge,
+            dexKit: h.Hchat.dexkit.DexKitQueryBridge,
             classLoader: ClassLoader
         ): List<Method> {
             val cached = loadCachedMethods(cache, runtimeKey, classLoader, CACHE_PAD_METHOD, CACHE_PAD_ENTRY_METHOD)
@@ -187,7 +187,7 @@ class WeChatTabletFeature : BaseFeature() {
             context: Context,
             cache: SharedPreferences,
             runtimeKey: String,
-            dexKit: org.luckypray.dexkit.DexKitBridge,
+            dexKit: h.Hchat.dexkit.DexKitQueryBridge,
             classLoader: ClassLoader
         ): List<Method> {
             val cached = loadCachedMethods(cache, runtimeKey, classLoader, CACHE_LOGIN_BUTTON_PAD_METHOD, CACHE_LOGIN_BUTTON_METHOD)
