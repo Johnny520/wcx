@@ -181,7 +181,7 @@ object KeywordAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
         val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
         synchronized(dailyCount) {
             val current = dailyCount[talker]
-            val count = if (current?.first == today) current.second else 0
+            val count = current?.takeIf { it.first == today }?.second ?: 0
             if (count >= max) return false
             dailyCount[talker] = today to (count + 1)
             return true
