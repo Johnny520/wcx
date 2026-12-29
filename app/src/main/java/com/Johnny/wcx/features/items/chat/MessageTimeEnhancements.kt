@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +51,6 @@ import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.android.isDarkMode
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.formatEpoch
 
 
@@ -76,7 +73,6 @@ object MessageTimeEnhancements : ClickableFeature(),
     private var isAlwaysVisible by prefOption("msg_time_always_visible", false)
     private var textColorLight by prefOption("msg_time_color_light", "gray")
     private var textColorDark by prefOption("msg_time_color_dark", "gray")
-    private var position by prefOption("msg_time_position", "above")
 
     private fun getFormattedText(msgInfo: MessageInfo): String {
         var result = displayFormat
@@ -225,163 +221,27 @@ object MessageTimeEnhancements : ClickableFeature(),
                     newGravity = Gravity.START
                 }
             }
-            // 保存初始竖直规则：从「下方」切回「上方」时精确恢复，避免残留偏移导致消息错乱
-            val initial = initialLayouts.getOrPut(time) {
-                InitialLayout(lp.getRules().copyOf(), lp.topMargin)
+            // 时间始终在消息上方：不改动 RelativeLayout 的竖直依赖规则，
+            // 避免与微信消息项的 BELOW/ALIGN 关系形成环导致闪退或错乱。
+            if (lp.getRule(RelativeLayout.BELOW) != 0) {
+                lp.removeRule(RelativeLayout.BELOW)
+                rulesChanged = true
             }
-            // 「消息下方」：只有能确认内容锚点、且加入 BELOW 后不会形成依赖环时才启用；
-            // 否则安全退回「上方」，杜绝 RelativeLayout 循环依赖闪退。
-            val belowAnchor = if (position == "below") findContentAnchor(tag, parent, time) else null
-            val safeAnchor = if (belowAnchor != null) {
-                val timeId = ensureViewId(time)
-                val anchorId = ensureViewId(belowAnchor)
-                // 微信原布局常让内容容器 BELOW timeTV，先解除这条反向依赖
-                detachAnchorFromTime(belowAnchor, time, verticalPaddingPx)
-                if (wouldCreateCycle(parent, timeId, anchorId)) {
-                    WeLogger.w(TAG, "消息时间下方：检测到 RelativeLayout 依赖环，已安全退回上方")
-                    null
-                } else belowAnchor
-            } else null
-            if (safeAnchor != null) {
-                val anchorId = safeAnchor.id
-                for (r in VERTICAL_POSITION_RULES) {
-                    if (r != RelativeLayout.BELOW && lp.getRule(r) != 0) {
-                        lp.removeRule(r)
-                        rulesChanged = true
-                    }
-                }
-                if (lp.getRule(RelativeLayout.BELOW) != anchorId) {
-                    lp.addRule(RelativeLayout.BELOW, anchorId)
-                    rulesChanged = true
-                }
-            } else {
-                if (restoreVerticalRules(lp, initial)) rulesChanged = true
+            if (lp.getRule(RelativeLayout.ALIGN_PARENT_TOP) == 0) {
+                lp.addRule(RelativeLayout.ALIGN_PARENT_TOP, -1)
+                rulesChanged = true
             }
-            val newTopMargin = if (safeAnchor != null) verticalPaddingPx else initial.topMargin
             // 只有规则/边距/重力真的变了才写回；setter 每次都会 requestLayout，
             // 无条件写回会让 bind 后的 RecyclerView 反复重排、滚动位置漂移。
             if (rulesChanged || lp.marginStart != newMarginStart || lp.marginEnd != newMarginEnd ||
-                lp.topMargin != newTopMargin || time.gravity != newGravity
+                time.gravity != newGravity
             ) {
                 lp.marginStart = newMarginStart
                 lp.marginEnd = newMarginEnd
-                lp.topMargin = newTopMargin
                 time.gravity = newGravity
                 time.layoutParams = lp
             }
         }
-    }
-
-    private data class InitialLayout(val rules: IntArray, val topMargin: Int)
-
-    private val initialLayouts =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, InitialLayout>())
-
-    private val VERTICAL_DEPENDENCY_RULES = intArrayOf(
-        RelativeLayout.BELOW, RelativeLayout.ABOVE,
-        RelativeLayout.ALIGN_TOP, RelativeLayout.ALIGN_BOTTOM, RelativeLayout.ALIGN_BASELINE
-    )
-
-    private val VERTICAL_POSITION_RULES = intArrayOf(
-        RelativeLayout.ALIGN_PARENT_TOP, RelativeLayout.ALIGN_TOP,
-        RelativeLayout.ALIGN_PARENT_BOTTOM, RelativeLayout.ALIGN_BOTTOM,
-        RelativeLayout.BELOW, RelativeLayout.ABOVE, RelativeLayout.CENTER_VERTICAL
-    )
-
-    /** 解除内容容器对 timeTV 的竖直反向依赖，避免 time BELOW content 后形成环。 */
-    private fun detachAnchorFromTime(anchor: View, time: TextView, gapPx: Int) {
-        if (time.id == View.NO_ID) return
-        val alp = anchor.layoutParams as? RelativeLayout.LayoutParams ?: return
-        var changed = false
-        for (r in VERTICAL_DEPENDENCY_RULES) {
-            if (alp.getRule(r) == time.id) {
-                alp.removeRule(r)
-                changed = true
-            }
-        }
-        if (changed) {
-            // 失去 BELOW timeTV 后补顶部锚点，并按时间高度留出间距，避免内容整体上移压住时间
-            if (alp.getRule(RelativeLayout.ALIGN_PARENT_TOP) == 0 &&
-                alp.getRule(RelativeLayout.ALIGN_TOP) == 0 &&
-                alp.getRule(RelativeLayout.ABOVE) == 0
-            ) {
-                alp.addRule(RelativeLayout.ALIGN_PARENT_TOP, -1)
-                alp.topMargin = maxOf(alp.topMargin, time.measuredHeight + gapPx)
-            }
-            anchor.layoutParams = alp
-        }
-    }
-
-    /** 检测加入 timeId -> targetId 这条 BELOW 依赖后，RelativeLayout 是否出现环。 */
-    private fun wouldCreateCycle(parent: RelativeLayout, timeId: Int, targetId: Int): Boolean {
-        if (timeId == View.NO_ID || targetId == View.NO_ID || timeId == targetId) return true
-        val edges = HashMap<Int, MutableSet<Int>>()
-        for (i in 0 until parent.childCount) {
-            val child = parent.getChildAt(i)
-            if (child.id == View.NO_ID) continue
-            val clp = child.layoutParams as? RelativeLayout.LayoutParams ?: continue
-            for (r in VERTICAL_DEPENDENCY_RULES) {
-                val anchorId = clp.getRule(r)
-                if (anchorId != 0 && anchorId != -1) {
-                    edges.getOrPut(child.id) { HashSet() }.add(anchorId)
-                }
-            }
-        }
-        edges.getOrPut(timeId) { HashSet() }.add(targetId)
-        val visited = HashSet<Int>()
-        fun reachesFrom(start: Int): Boolean {
-            if (start == timeId) return true
-            if (!visited.add(start)) return false
-            return edges[start]?.any { reachesFrom(it) } == true
-        }
-        return reachesFrom(targetId)
-    }
-
-    private fun restoreVerticalRules(
-        lp: RelativeLayout.LayoutParams,
-        initial: InitialLayout
-    ): Boolean {
-        var changed = false
-        for (r in VERTICAL_POSITION_RULES) {
-            val cur = lp.getRule(r)
-            val orig = initial.rules.getOrNull(r) ?: 0
-            if (cur != orig) {
-                if (orig == 0) lp.removeRule(r) else lp.addRule(r, orig)
-                changed = true
-            }
-        }
-        if (lp.topMargin != initial.topMargin) {
-            lp.topMargin = initial.topMargin
-            changed = true
-        }
-        return changed
-    }
-
-    private fun findContentAnchor(tag: Any, parent: RelativeLayout, time: TextView): View? {
-        // 只认 view holder 明确给出的消息主体容器，不做「面积最大」猜测：
-        // 猜错锚点会把时间排到头像/状态栏等错误位置，造成消息错乱。
-        val mainContent = runCatching {
-            tag.javaClass.methods.firstOrNull {
-                it.name == "getMainContainerView" && it.parameterCount == 0 &&
-                    View::class.java.isAssignableFrom(it.returnType)
-            }?.invoke(tag) as? View
-        }.getOrNull() ?: return null
-        return directChildOf(parent, mainContent)
-    }
-
-    private fun directChildOf(parent: ViewGroup, target: View): View? {
-        var current: View? = target
-        while (current != null && current !== parent) {
-            val next = current.parent as? View ?: return null
-            if (next === parent) return current
-            current = next
-        }
-        return null
-    }
-
-    private fun ensureViewId(view: View): Int {
-        if (view.id == View.NO_ID) view.id = View.generateViewId()
-        return view.id
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -393,7 +253,6 @@ object MessageTimeEnhancements : ClickableFeature(),
             var isAlwaysVisibleInput by remember { mutableStateOf(isAlwaysVisible) }
             var textColorLightInput by remember { mutableStateOf(textColorLight) }
             var textColorDarkInput by remember { mutableStateOf(textColorDark) }
-            var positionInput by remember { mutableStateOf(position) }
             var isFocused by remember { mutableStateOf(false) }
 
             val insertPlaceholder = { placeholder: String ->
@@ -479,30 +338,6 @@ object MessageTimeEnhancements : ClickableFeature(),
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Text("时间位置", style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("above" to "消息上方", "below" to "消息下方").forEach { (value, label) ->
-                                val selected = positionInput == value
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.secondaryContainer
-                                        )
-                                        .clickable { positionInput = value }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-
                         TextField(
                             value = textColorDarkInput,
                             onValueChange = { textColorDarkInput = it },
@@ -553,9 +388,6 @@ object MessageTimeEnhancements : ClickableFeature(),
                         isAlwaysVisible = isAlwaysVisibleInput
                         textColorLight = textColorLightInput
                         textColorDark = textColorDarkInput
-                        val positionChanged = position != positionInput
-                        position = positionInput
-                        if (positionChanged) showToast(context, "已保存，重新进入聊天生效")
                         onDismiss()
                     }) { Text("确定") }
                 },
