@@ -21,12 +21,26 @@ import org.luckypray.dexkit.result.MethodDataList;
 public final class DexKitQueryBridge {
 
     private final DexKitCacheBridge.RecyclableBridge recyclable;
+    private final DexKitBridge direct;
 
+    /** 官方空闲回收托管：连续空闲超过 idleTimeout 后释放 native 资源，下次查询自动重建。 */
     public DexKitQueryBridge(String appTag, String apkPath) {
         this.recyclable = DexKitCacheBridge.create(appTag, apkPath);
+        this.direct = null;
+    }
+
+    /** 兼容包装：复用外部已持有的标准 DexKitBridge（不额外占用 native 资源）。 */
+    public static DexKitQueryBridge from(DexKitBridge direct) {
+        return new DexKitQueryBridge(direct);
+    }
+
+    private DexKitQueryBridge(DexKitBridge direct) {
+        this.recyclable = null;
+        this.direct = direct;
     }
 
     public ClassDataList findClass(final FindClass query) {
+        if (direct != null) return direct.findClass(query);
         final ClassDataList[] out = new ClassDataList[1];
         recyclable.withBridge(new DexKitCacheBridge.RecyclableBridge.BridgeFunction() {
             @Override
@@ -38,6 +52,7 @@ public final class DexKitQueryBridge {
     }
 
     public MethodDataList findMethod(final FindMethod query) {
+        if (direct != null) return direct.findMethod(query);
         final MethodDataList[] out = new MethodDataList[1];
         recyclable.withBridge(new DexKitCacheBridge.RecyclableBridge.BridgeFunction() {
             @Override
@@ -49,6 +64,7 @@ public final class DexKitQueryBridge {
     }
 
     public FieldDataList findField(final FindField query) {
+        if (direct != null) return direct.findField(query);
         final FieldDataList[] out = new FieldDataList[1];
         recyclable.withBridge(new DexKitCacheBridge.RecyclableBridge.BridgeFunction() {
             @Override
@@ -60,6 +76,7 @@ public final class DexKitQueryBridge {
     }
 
     public int getDexNum() {
+        if (direct != null) return direct.getDexNum();
         final int[] out = new int[1];
         recyclable.withBridge(new DexKitCacheBridge.RecyclableBridge.BridgeFunction() {
             @Override
@@ -71,10 +88,10 @@ public final class DexKitQueryBridge {
     }
 
     public boolean isRetired() {
-        return recyclable.isRetired();
+        return direct == null && recyclable.isRetired();
     }
 
     public void close() {
-        recyclable.close();
+        if (direct == null) recyclable.close();
     }
 }

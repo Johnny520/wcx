@@ -26,7 +26,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
     override fun onFeatureInstall(context: FeatureContext) {
         if (!isEnabled(context.hostContext())) return
-        install(context.hostContext(), context.hostClassLoader(), context.dexKitBridge())
+        install(context.hostContext(), context.hostClassLoader(), DexKitQueryBridge.from(context.dexKitBridge()))
     }
 
     companion object {

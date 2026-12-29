@@ -94,7 +94,7 @@ object HchatBootstrap {
                             com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
                         }.getOrNull()
                         // DexFinder / DexBridgeHolder 走官方空闲回收托管（30 秒空闲释放 native 资源）
-                        DexKitCacheBridge.setIdleTimeoutMillis(30_000L)
+                        DexKitCacheBridge.idleTimeoutMillis = 30_000L
                         val queryBridge = DexKitQueryBridge("wcx-boot:" + apkPath.hashCode(), apkPath)
                         val finder = DexFinder(queryBridge, hostClassLoader, hostContext)
                         val bridgeHolder = DexBridgeHolder(queryBridge, finder, hostClassLoader, apkPath)
