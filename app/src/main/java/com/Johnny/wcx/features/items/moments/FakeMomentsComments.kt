@@ -63,7 +63,10 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     private const val MENU_ID = 777007
     private const val PREFS_DATA = "fake_moments_comments_v1"
     private const val PREFS_TEMPLATES = "fake_moments_comment_templates_v1"
-    private const val SNS_COMMENT_INFO_CLASS = "com.tencent.mm.protocal.protobuf.SnsCommentInfo"
+    private val SNS_COMMENT_INFO_CLASSES = listOf(
+        "com.tencent.mm.protocal.protobuf.SnsCommentInfo",
+        "ci5.dk6" // 8.0.81 混淆后的候选评论项类
+    )
     private const val MAX_VISIBLE_TEMPLATES = 6
 
     /** 一条伪评论配置。 */
@@ -81,11 +84,17 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     private var parseFromMethod: Method? = null
 
     override fun onEnable() {
+        // 两条初始化彼此独立：评论项类缺失不应连累 SnsObject.parseFrom 的解析
         runCatching {
-            commentCls = Class.forName(SNS_COMMENT_INFO_CLASS, false, ClassLoaders.HOST)
             parseFromMethod = SnsObject::class.reflekt().firstMethod { name = "parseFrom"; superclass() }.self
         }.onFailure {
-            WeLogger.e(TAG, "初始化失败（$SNS_COMMENT_INFO_CLASS 不可用），伪评论将无法生效", it)
+            WeLogger.w(TAG, "SnsObject.parseFrom 不可用，写库补回伪评论将跳过", it)
+        }
+        commentCls = SNS_COMMENT_INFO_CLASSES.firstNotNullOfOrNull { name ->
+            runCatching { Class.forName(name, false, ClassLoaders.HOST) }.getOrNull()
+        }
+        if (commentCls == null) {
+            WeLogger.w(TAG, "当前微信版本未找到朋友圈评论项类，伪评论功能暂不可用（不影响其它功能）")
         }
         loadConfigs()
         WeMomentsContextMenuApi.addProvider(this)
@@ -382,9 +391,13 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             WeLogger.w(TAG, "构造 SnsCommentInfo 失败")
             return null
         }
-        setStringField(item, listOf("username", "userName", "user_name"), fc.wxId)
+        val userOk = setStringField(item, listOf("username", "userName", "user_name"), fc.wxId)
+        val contentOk = setStringField(item, listOf("content", "Content"), fc.content)
+        if (!userOk || !contentOk) {
+            WeLogger.w(TAG, "评论项字段结构已变更，跳过写入伪评论以避免写入空对象")
+            return null
+        }
         setStringField(item, listOf("nickname", "nickName"), fc.name)
-        setStringField(item, listOf("content", "Content"), fc.content)
         setLongField(item, listOf("createTime", "create_time", "CreateTime"), fc.createTime.toLong())
         setIntField(item, listOf("commentId", "comment_id"), (System.nanoTime() and 0x7FFFFFFF).toInt())
         return item
@@ -397,9 +410,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         return runCatching { f.get(target) as? String }.getOrNull()
     }
 
-    private fun setStringField(target: Any, names: List<String>, value: String) {
-        val f = findField(target.javaClass, names, String::class.java) ?: return
-        runCatching { f.set(target, value) }
+    private fun setStringField(target: Any, names: List<String>, value: String): Boolean {
+        val f = findField(target.javaClass, names, String::class.java) ?: return false
+        return runCatching { f.set(target, value); true }.getOrDefault(false)
     }
 
     private fun setLongField(target: Any, names: List<String>, value: Long) {
@@ -422,7 +435,8 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         names.forEach { n ->
             all.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it }
         }
-        return all.firstOrNull()
+        // 不做同类型首字段兜底：微信 8.0.81 混淆后字段名变化，盲写会破坏数据
+        return null
     }
 
     // ── 配置存取 ───────────────────────────────────────────────
