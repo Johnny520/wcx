@@ -574,6 +574,8 @@ object WeMessageApi : ApiFeature(), IResolveDex {
     private lateinit var voiceOffsetField: Field       // 偏移量字段
 
     private const val TAG = "WeMessageApi"
+    // 与 Hchat 侧 WeChatFileApi 一致的默认 appId：空 appId 会让 CDN 上传凭证无效（#73）
+    private const val DEFAULT_FILE_APP_ID = "wx4310bbd51be7d979"
     private const val MAX_EMOJI_DIMENSION = 1024
     private const val STICKER_SEND_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 
@@ -1487,19 +1489,125 @@ object WeMessageApi : ApiFeature(), IResolveDex {
         }
     }
 
-    /** 发送文件消息 */
+    /**
+     * 发送文件消息。
+     *
+     * 对齐同仓 Hchat 侧 WeChatFileApi 的成熟做法（#73）：AppMsgLogic 的高层入口
+     * 期望附件已经落在微信自己的 attachment 目录里，并带非空 appId/appName 与
+     * session。旧实现直接把外部路径（如 /storage/emulated/0/Download/test.pdf）
+     * 塞进 WXFileObject、appId 传空串、session 传 null 且不看返回值，消息能
+     * 插入本地库但 CDN 上传凭证无效，接收方打开提示「文件已过期」，偶尔成功
+     * 一次符合异步上传竞态。这里先把文件拷贝进 attachment 目录（拿不到目录时
+     * 回落原路径），再以非空 appId/appName/session 调用，并检查返回值。
+     */
     fun sendFile(talker: String, filePath: String, title: String, appId: String? = null): Boolean {
         return try {
+            val source = File(filePath)
+            if (!source.isFile) {
+                WeLogger.w(TAG, "sendFile skipped: source file missing ($filePath)")
+                return false
+            }
             WeLogger.i(TAG, "sending file message: $filePath")
+            val method = methodShareFile.method
+            val attachFile = prepareAttachFile(method.declaringClass, source) ?: run {
+                WeLogger.e(TAG, "sendFile failed: could not prepare attachment copy of $filePath")
+                return false
+            }
             val fileObject = WXFileObject()
-            fileObject.filePath = filePath
+            fileObject.filePath = attachFile.absolutePath
             val mediaMessage = WXMediaMessage()
             mediaMessage.mediaObject = fileObject
-            mediaMessage.title = title
-            methodShareFile.method.invoke(null, mediaMessage, appId ?: "", "", talker, 2, null)
+            mediaMessage.title = title.ifBlank { source.name }.take(512)
+            val result = method.invoke(
+                null,
+                mediaMessage,
+                appId?.takeIf { it.isNotBlank() } ?: DEFAULT_FILE_APP_ID,
+                "WeChat",
+                talker,
+                2,
+                "wcx_file_${System.currentTimeMillis()}",
+            )
+            if (result is Number && result.toInt() < 0) {
+                WeLogger.e(
+                    TAG,
+                    "sendFile failed: AppMsgLogic returned $result talker=$talker " +
+                        "size=${attachFile.length()} attach=${attachFile.absolutePath}",
+                )
+                return false
+            }
             true
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to send file message", e)
+            false
+        }
+    }
+
+    /** 把源文件拷贝进微信 attachment 目录；目录定位不到时回落源文件本身。 */
+    private fun prepareAttachFile(appMsgLogicClass: Class<*>, source: File): File? {
+        val attachDir = defaultAttachDir(appMsgLogicClass)
+        if (attachDir.isEmpty()) return source
+        val ext = source.extension
+        val targetPath = attachPath(appMsgLogicClass, attachDir, source.name, ext)
+            .ifEmpty { attachDir + source.name }
+        val target = File(targetPath)
+        val same = runCatching { source.canonicalPath == target.canonicalPath }
+            .getOrDefault(source.absolutePath == target.absolutePath)
+        if (same) return source
+        return if (copyAttachFile(source, target)) target else null
+    }
+
+    private fun defaultAttachDir(appMsgLogicClass: Class<*>): String {
+        for (method in appMsgLogicClass.declaredMethods) {
+            if (!Modifier.isStatic(method.modifiers) ||
+                method.returnType != String::class.java ||
+                method.parameterCount != 0
+            ) continue
+            val value = runCatching {
+                method.isAccessible = true
+                method.invoke(null) as? String
+            }.getOrNull() ?: continue
+            val lower = value.lowercase()
+            if (lower.contains("attachment") || lower.contains("appattach") ||
+                lower.contains("app_attach")
+            ) {
+                return if (value.endsWith("/")) value else "$value/"
+            }
+        }
+        return ""
+    }
+
+    private fun attachPath(
+        appMsgLogicClass: Class<*>,
+        dir: String,
+        name: String,
+        ext: String,
+    ): String {
+        for (method in appMsgLogicClass.declaredMethods) {
+            if (!Modifier.isStatic(method.modifiers) ||
+                method.returnType != String::class.java ||
+                method.parameterCount != 3 ||
+                method.parameterTypes.any { it != String::class.java }
+            ) continue
+            val value = runCatching {
+                method.isAccessible = true
+                method.invoke(null, dir, name, ext) as? String
+            }.getOrNull()
+            if (!value.isNullOrEmpty()) return value
+        }
+        return ""
+    }
+
+    private fun copyAttachFile(source: File, target: File): Boolean {
+        return try {
+            val parent = target.parentFile
+            if (parent != null && !parent.isDirectory && !parent.mkdirs()) return false
+            if (target.isFile && target.length() == source.length()) return true
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            target.isFile && target.length() == source.length()
+        } catch (e: Exception) {
+            WeLogger.e(TAG, "copyAttachFile failed: ${source.absolutePath} -> ${target.absolutePath}", e)
             false
         }
     }
