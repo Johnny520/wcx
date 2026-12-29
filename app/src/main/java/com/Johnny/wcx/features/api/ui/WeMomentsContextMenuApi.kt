@@ -46,8 +46,6 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         val id: Int,
         val text: String, val drawable: Drawable,
         val shouldShow: (context: MomentsContext, itemId: Int) -> Boolean,
-        /** 按当前长按的那条动态决定菜单文字，例如「伪点赞 / 清除伪点赞」。 */
-        val dynamicText: ((context: MomentsContext) -> String)? = null,
         val onClick: (context: MomentsContext) -> Unit
     )
 
@@ -330,17 +328,29 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
             )
         }
 
-        for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
+        // 伪点赞/伪评论是配对入口，按注册顺序它们常被其它 provider 的菜单隔开，
+        // 这里把这两项移到第一项出现的位置并保持相邻，其余菜单相对顺序不变。
+        val ordered = buildList {
+            val all = menuItems.snapshotFiltered(::aiMenuOwnerAllowed)
+            val pair = all.filter { it.id == 777006 || it.id == 777007 }
+            val firstIdx = all.indexOfFirst { it.id == 777006 || it.id == 777007 }
+            if (firstIdx >= 0 && pair.size > 1) {
+                val rest = all.filterNot { it.id == 777006 || it.id == 777007 }.toMutableList()
+                rest.addAll(firstIdx.coerceAtMost(rest.size), pair)
+                addAll(rest)
+            } else {
+                addAll(all)
+            }
+        }
+        for (item in ordered) {
             try {
                 if (!item.shouldShow(resolved, item.id)) continue
-                val label = runCatching { item.dynamicText?.invoke(resolved) ?: item.text }
-                    .getOrDefault(item.text)
                 // 幂等：主页与 Improve 两套 create 都挂上了，同一次长按不要重复插入
                 if (runCatching { menu.findItem(item.id) != null }.getOrDefault(false)) continue
                 // 优先走标准 Menu API 添加，避免依赖微信菜单实现的内部方法签名；
                 // 失败再退回旧反射写法。
                 runCatching {
-                    val added = menu.add(0, item.id, 0, label)
+                    val added = menu.add(0, item.id, 0, item.text)
                     added.setIcon(item.drawable)
                 }.onFailure { err ->
                     WeLogger.w(TAG, "menu.add failed, fallback to reflection: ${err.message}")
@@ -348,7 +358,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
                         .firstMethod {
                             parameters(Int::class, CharSequence::class, Drawable::class)
                         }
-                        .invoke(item.id, label, item.drawable)
+                        .invoke(item.id, item.text, item.drawable)
                 }
             } catch (e: Throwable) {
                 WeLogger.e(TAG, "shouldShow/add callback failed", e)

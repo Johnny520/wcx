@@ -121,13 +121,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     override fun getMenuItems(): List<WeMomentsContextMenuApi.MenuItem> = listOf(
         WeMomentsContextMenuApi.MenuItem(
             MENU_ID,
-            "伪评论",
+            "伪评论/清除伪评论",
             StarIcon,
-            { _, _ -> true },
-            { moment ->
-                val id = readSnsId(moment)
-                if (id != null && !configs[id].isNullOrEmpty()) "清除伪评论" else "伪评论"
-            }
+            { _, _ -> true }
         ) { moment ->
             val snsId = readSnsId(moment)
             if (snsId != null && !configs[snsId].isNullOrEmpty()) {

@@ -69,13 +69,9 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
         return listOf(
             WeMomentsContextMenuApi.MenuItem(
                 777006,
-                "伪点赞",
+                "伪点赞/清除伪点赞",
                 StarIcon,
-                { _, _ -> true },
-                { moment ->
-                    val snsId = readSnsId(moment)
-                    if (snsId != null && !fakeLikeWxIds[snsId].isNullOrEmpty()) "清除伪点赞" else "伪点赞"
-                }
+                { _, _ -> true }
             ) { moment ->
                 val snsInfo = moment.snsInfo
                 if (snsInfo == null) {
