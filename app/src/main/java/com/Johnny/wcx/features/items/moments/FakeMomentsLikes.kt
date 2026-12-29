@@ -187,7 +187,7 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                 list.removeAll { item ->
                     runCatching { snsUserProtobufClassWxIdField.get(item) as? String }.getOrNull() in old
                 }
-                obj.LikeUserList = list
+                obj.LikeUserList = LinkedList(list)
                 obj.LikeUserListCount = list.size
                 obj.LikeCount = list.size
                 if (list.isEmpty()) obj.LikeFlag = 0

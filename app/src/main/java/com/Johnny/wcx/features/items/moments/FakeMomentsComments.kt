@@ -139,9 +139,6 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                 showToast("读取朋友圈信息失败，请重试")
                 return@MenuItem
             }
-            val snsId = runCatching {
-                snsInfo.reflekt().getField("field_snsId", true) as? Long
-            }.getOrNull()
             if (snsId == null) {
                 showToast("读取朋友圈 ID 失败")
                 return@MenuItem
