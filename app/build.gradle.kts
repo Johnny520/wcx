@@ -350,7 +350,7 @@ dependencies {
     compileOnly(files("libs/xposed-api-82.jar"))
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
-    implementation(files("libs/dexkit-2.2.0-76551eb-idle.aar"))
+    implementation(files("libs/dexkit-2.3.1.aar"))
     implementation(libs.hiddenapibypass)
     implementation(project(":libs:common:reflekt"))
     implementation(libs.libsu.core)
