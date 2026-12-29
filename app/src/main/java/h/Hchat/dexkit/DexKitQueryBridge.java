@@ -9,6 +9,14 @@ import org.luckypray.dexkit.result.ClassDataList;
 import org.luckypray.dexkit.result.FieldDataList;
 import org.luckypray.dexkit.result.MethodDataList;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * DexKit 2.3.1 官方空闲回收托管桥接。
  *
@@ -23,8 +31,73 @@ public final class DexKitQueryBridge {
     private final DexKitCacheBridge.RecyclableBridge recyclable;
     private final DexKitBridge direct;
 
+    private static final Object CACHE_INIT_LOCK = new Object();
+    private static volatile boolean cacheInitialized = false;
+
+    /** DexKit 2.3.1 要求先 init(cache) 才能 create，否则抛 Wrapper must be init(cache) first。 */
+    private static void ensureCacheInit() {
+        if (cacheInitialized) return;
+        synchronized (CACHE_INIT_LOCK) {
+            if (cacheInitialized) return;
+            try {
+                DexKitCacheBridge.init(new MemoryCache());
+            } catch (IllegalStateException ignored) {
+                // 已由其它入口初始化过
+            }
+            cacheInitialized = true;
+        }
+    }
+
+    /** 进程内缓存实现：不落盘，避免微信升级后命中旧 dex 查询结果。 */
+    private static final class MemoryCache implements DexKitCacheBridge.Cache {
+        private final Map<String, String> strings = new ConcurrentHashMap<>();
+        private final Map<String, List<String>> lists = new ConcurrentHashMap<>();
+
+        @Override
+        public String getString(String key, String defaultValue) {
+            return strings.getOrDefault(key, defaultValue);
+        }
+
+        @Override
+        public void putString(String key, String value) {
+            if (value == null) strings.remove(key);
+            else strings.put(key, value);
+        }
+
+        @Override
+        public List<String> getStringList(String key, List<String> defaultValue) {
+            return lists.getOrDefault(key, defaultValue);
+        }
+
+        @Override
+        public void putStringList(String key, List<String> value) {
+            if (value == null) lists.remove(key);
+            else lists.put(key, new ArrayList<>(value));
+        }
+
+        @Override
+        public void remove(String key) {
+            strings.remove(key);
+            lists.remove(key);
+        }
+
+        @Override
+        public Collection<String> getAllKeys() {
+            Set<String> keys = new HashSet<>(strings.keySet());
+            keys.addAll(lists.keySet());
+            return keys;
+        }
+
+        @Override
+        public void clearAll() {
+            strings.clear();
+            lists.clear();
+        }
+    }
+
     /** 官方空闲回收托管：连续空闲超过 idleTimeout 后释放 native 资源，下次查询自动重建。 */
     public DexKitQueryBridge(String appTag, String apkPath) {
+        ensureCacheInit();
         this.recyclable = DexKitCacheBridge.create(appTag, apkPath);
         this.direct = null;
     }
