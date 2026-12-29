@@ -27,7 +27,9 @@ import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
 import h.Hchat.ui.UIRegistry
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import h.Hchat.dexkit.DexKitQueryBridge
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.DexKitCacheBridge
 
 /**
  * WCX 侧的 Hchat 脚本子系统引导。
@@ -91,9 +93,13 @@ object HchatBootstrap {
                         val lpparam = runCatching {
                             com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
                         }.getOrNull()
+                        // DexFinder / DexBridgeHolder 走官方空闲回收托管（30 秒空闲释放 native 资源）
+                        DexKitCacheBridge.setIdleTimeoutMillis(30_000L)
+                        val queryBridge = DexKitQueryBridge("wcx-boot:" + apkPath.hashCode(), apkPath)
+                        val finder = DexFinder(queryBridge, hostClassLoader, hostContext)
+                        val bridgeHolder = DexBridgeHolder(queryBridge, finder, hostClassLoader, apkPath)
+                        // FeatureContext 仍保留标准桥，供各 Feature 安装期一次性查询
                         val dexKit = DexKitBridge.create(apkPath)
-                        val finder = DexFinder(dexKit, hostClassLoader, hostContext)
-                        val bridgeHolder = DexBridgeHolder(dexKit, finder, hostClassLoader, apkPath)
                         val context = FeatureContext(
                             hostContext,
                             moduleContext,
