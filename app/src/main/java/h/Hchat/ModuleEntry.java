@@ -30,6 +30,7 @@ import h.Hchat.event.EventBus;
 import h.Hchat.ui.UIRegistry;
 import h.Hchat.utils.HLog;
 
+import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.DexKitCacheBridge;
 import h.Hchat.dexkit.DexKitQueryBridge;
 
@@ -58,6 +59,7 @@ public class ModuleEntry implements IXposedHookLoadPackage {
     private static final String WECHAT_PKG = "com.tencent.mm";
     private static final Object DEXKIT_CREATE_LOCK = new Object();
     private static final Map<String, DexKitQueryBridge> DEXKIT_BRIDGES = new ConcurrentHashMap<>();
+    private static final Map<String, DexKitBridge> CONTEXT_BRIDGES = new ConcurrentHashMap<>();
 
     // 全局基础设施实例（模块生命周期内单例）
     private final EventBus eventBus = EventBus.get();
@@ -431,12 +433,17 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                 // Agent 已移除：本地逆向工具不再安装
 
                 // 5. 创建统一上下文
+                // FeatureContext 仍使用标准桥，供各 Feature 安装期一次性查询；
+                // DexFinder / DexBridgeHolder 侧的高频查询走上面的空闲回收托管。
+                String bridgeKey = apkPath != null ? apkPath : "";
+                DexKitBridge contextBridge = CONTEXT_BRIDGES.computeIfAbsent(
+                        bridgeKey, key -> DexKitBridge.create(apkPath));
                 featureContext = new FeatureContext(
                         hostContext,
                         moduleContext != null ? moduleContext : hostContext,
                         hostClassLoader,
                         lpparam,
-                        dexKit,
+                        contextBridge,
                         finder,
                         eventBus,
                         configStore,
