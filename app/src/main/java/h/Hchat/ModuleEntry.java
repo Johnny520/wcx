@@ -537,8 +537,10 @@ public class ModuleEntry implements IXposedHookLoadPackage {
             String key = apkPath != null ? apkPath : "";
             DexKitBridge cached = DEXKIT_BRIDGES.get(key);
             if (cached != null) return cached;
-            // 仅缓存轻量入口；实际查询才加载，连续空闲 30 秒后释放 native 分析资源。
-            DexKitBridge bridge = DexKitBridge.createManaged(apkPath, 30_000L);
+            // 官方 DexKit 2.3.1 不再提供 2.2.0 idle 定制版的 createManaged(apkPath, idleTimeout)；
+            // 空闲回收托管已迁移至 DexKitCacheBridge(RecyclableBridge)，此处沿用标准 create 并返回共享实例，
+            // 避免改变 DexFinder / DexBridgeHolder 对 DexKitBridge 的长期引用契约。
+            DexKitBridge bridge = DexKitBridge.create(apkPath);
             DEXKIT_BRIDGES.put(key, bridge);
             return bridge;
         }
