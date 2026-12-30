@@ -47,6 +47,7 @@ import kotlin.coroutines.resume
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.deleteIfExists
 import com.Johnny.wcx.utils.WeLogger
+import h.Hchat.ui.miuix.showVoiceStudio
 import kotlin.io.path.div
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
@@ -224,6 +225,7 @@ object VoicePanel : SwitchFeature() { // entry implementation in ChatFooterHooks
                 }
             }
         },
+        onOpenStudio = { showVoiceStudio(context) },
     )
 
     private suspend fun resolveVoicePath(item: VoiceItem): Result<VoicePreview> = withContext(Dispatchers.IO) {

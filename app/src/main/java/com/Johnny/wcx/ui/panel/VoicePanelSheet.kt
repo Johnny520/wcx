@@ -164,6 +164,8 @@ data class VoicePanelActions(
         onStarted: () -> Unit,
         onComplete: (Result<String>) -> Unit,
     ) -> Unit = { _, _, _ -> },
+    /** 从「文字转语音」页进入上游语音工作台（录音 / TTS / 裁剪调音 / 导出）。 */
+    val onOpenStudio: (() -> Unit)? = null,
 )
 
 enum class VoiceImportMode {
@@ -1014,6 +1016,13 @@ private fun VoicePanelContent(
             )
         }
 
+        VoiceDestination.TTS -> buildList {
+            if (actions.onOpenStudio != null) {
+                add(PanelAction(MaterialSymbols.Outlined.Mic, "语音工作台") {
+                    actions.onOpenStudio?.invoke()
+                })
+            }
+        }
         VoiceDestination.SEARCH -> emptyList()
         VoiceDestination.ONLINE -> buildList {
             add(PanelAction(MaterialSymbols.Outlined.Arrow_back, "返回", providerParent != null) {
