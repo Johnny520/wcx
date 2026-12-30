@@ -14,6 +14,7 @@ import com.Johnny.wcx.features.api.ui.WeCurrentConversationApi
 import com.Johnny.wcx.features.items.chat.panel.voice.VoicePanelRepository
 import com.Johnny.wcx.ui.panel.showPanelDialog
 import com.Johnny.wcx.utils.AudioUtils
+import com.Johnny.wcx.utils.coerceToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -111,10 +112,8 @@ fun showVoiceStudio(context: Context) {
                     }
                 }
             },
-            onTrim = { result ->
+            onTrim = {
                 mode = VoiceStudioMode.TRIM
-                input = result.file
-                initialText = result.synthesizedText.orEmpty()
             },
             onBack = { dialogScope.dismiss() },
         )
