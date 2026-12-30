@@ -14,10 +14,14 @@ internal fun requireHookBridge(): IHookBridge =
 internal fun wrapCallback(callback: XC_MethodHook): IHookBridge.IMemberHookCallback =
     object : IHookBridge.IMemberHookCallback {
         override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
-            callback.beforeHookedMethod(XC_MethodHook.MethodHookParam(param))
+            val p = XC_MethodHook.MethodHookParam(param)
+            callback.dispatchBefore(p)
+            p.syncToDelegate()
         }
         override fun afterHookedMember(param: IHookBridge.IMemberHookParam) {
-            callback.afterHookedMethod(XC_MethodHook.MethodHookParam(param))
+            val p = XC_MethodHook.MethodHookParam(param)
+            callback.dispatchAfter(p)
+            p.syncToDelegate()
         }
     }
 
