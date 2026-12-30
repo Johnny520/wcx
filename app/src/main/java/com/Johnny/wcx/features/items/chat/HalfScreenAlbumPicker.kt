@@ -140,7 +140,7 @@ object HalfScreenAlbumPicker : ClickableFeature() {
     private var slideInTransition: Pair<Int, Int>? = null
 
     /** Live only while the picker is inside onCreate; see [installTransitionCapture]. */
-    private var transitionCaptureUnhook: de.robv.android.xposed.XC_MethodHook.Unhook? = null
+    private var transitionCaptureUnhook: com.Johnny.wcx.loader.compat.XC_MethodHook.Unhook? = null
 
     /** 已经延迟放行过的跳板页，防止未绘制时反复拦截 startActivityForResult 形成死循环。 */
     private val deferredEntries = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())

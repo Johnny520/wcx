@@ -8,7 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexConstructor
 import com.Johnny.wcx.dexkit.dsl.dexMethod

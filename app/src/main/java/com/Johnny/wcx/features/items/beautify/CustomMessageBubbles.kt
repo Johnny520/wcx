@@ -51,7 +51,7 @@ import com.composables.icons.materialsymbols.outlined.Delete
 import com.composables.icons.materialsymbols.outlined.Upload_file
 import com.tencent.mm.ui.base.AnimImageView
 import com.tencent.mm.ui.widget.MMNeat7extView
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.activity.TransparentActivity
 import com.Johnny.wcx.features.api.core.models.MessageType
 import com.Johnny.wcx.features.api.ui.WeChatMessageViewApi

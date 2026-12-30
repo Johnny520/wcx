@@ -1,8 +1,8 @@
 package h.Hchat.hooks.items.antirecall
 
 import android.content.ContentValues
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis

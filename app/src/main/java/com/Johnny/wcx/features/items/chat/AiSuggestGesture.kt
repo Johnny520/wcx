@@ -18,7 +18,7 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import com.Johnny.wcx.utils.hookBeforeDirectly
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.toClass
 import java.lang.reflect.Field

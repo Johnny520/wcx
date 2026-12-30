@@ -2,7 +2,7 @@ package com.Johnny.wcx.features.items.moments
 
 import android.content.ContentValues
 import android.database.Cursor
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.Modifiers
 import dev.ujhhgtg.reflekt.utils.isBuiltin

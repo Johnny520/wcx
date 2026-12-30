@@ -2,8 +2,8 @@ package h.Hchat.hooks.items.floatingshortcut
 
 import android.app.Activity
 import android.content.Intent
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger

@@ -111,7 +111,7 @@ public class BSHType extends SimpleNode implements BshClassManager.Listener {
             } else {
                 // The type could not be resolved to a Class.  For a compound
                 // name this may be a nested (inner) class reference such as
-                // "de.robv.android.xposed.XC_MethodHook.MethodHookParam", whose
+                // "com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam", whose
                 // binary name uses '$' at the inner-class boundary. A naive
                 // '.'->'/' conversion would emit an unresolvable descriptor
                 // (...XC_MethodHook/MethodHookParam;), so try to recover the
@@ -137,7 +137,7 @@ public class BSHType extends SimpleNode implements BshClassManager.Listener {
     /**
         Attempt to build a class descriptor for a compound name that denotes a
         nested (inner) class, e.g. "java.util.Map.Entry" or
-        "de.robv.android.xposed.XC_MethodHook.MethodHookParam".
+        "com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam".
 
         We find the longest leading dotted prefix that resolves to a Class (the
         outer class) through the current namespace and join the remaining parts

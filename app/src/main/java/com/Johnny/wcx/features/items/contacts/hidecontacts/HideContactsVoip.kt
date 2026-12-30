@@ -327,7 +327,7 @@ private fun HideContacts.installLegacyVoipHooks() {
  * Reads the caller wxid out of an `a65.b57` RoomInfo, which declares exactly one String field
  * (`f3634i` = callerUserName).
  */
-private fun de.robv.android.xposed.XC_MethodHook.MethodHookParam.legacyCallerWxId(): String? =
+private fun com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam.legacyCallerWxId(): String? =
     runCatching { args[0]!!.reflekt().firstField { type = BString }.get() as? String }.getOrNull()
 
 /** 微信版本是否 ≥ major.minor.patch（扩展函数里访问不到 BaseFeature 的 protected 方法）。 */

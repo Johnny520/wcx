@@ -13,7 +13,7 @@ import h.Hchat.hooks.api.model.WeChatMessage
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.utils.KavaReflector
 import h.Hchat.utils.HLog
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import h.Hchat.preferences.HchatStorage
 import java.io.File
 import java.lang.reflect.Method

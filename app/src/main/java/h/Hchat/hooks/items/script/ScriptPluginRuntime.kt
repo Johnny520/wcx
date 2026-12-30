@@ -10,9 +10,9 @@ import android.os.SystemClock
 import android.system.Os
 import android.widget.Toast
 import bsh.Interpreter
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
+import com.Johnny.wcx.loader.compat.XposedHelpers
 import dalvik.system.DexClassLoader
 import h.Hchat.BuildConfig
 import h.Hchat.dexkit.DexBridgeHolder
@@ -1707,9 +1707,9 @@ object ScriptPluginRuntime {
             set("startedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
             eval(
                 """
-                import de.robv.android.xposed.XC_MethodHook;
-                import de.robv.android.xposed.XposedBridge;
-                import de.robv.android.xposed.XposedHelpers;
+                import com.Johnny.wcx.loader.compat.XC_MethodHook;
+                import com.Johnny.wcx.loader.compat.XposedBridge;
+                import com.Johnny.wcx.loader.compat.XposedHelpers;
                 import h.Hchat.dexkit.DexBridgeHolder;
                 import h.Hchat.dexkit.DexFinder;
                 import h.Hchat.hooks.api.core.WeChatApis;

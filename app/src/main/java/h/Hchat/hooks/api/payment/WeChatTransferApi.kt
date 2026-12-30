@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.lang.reflect.Constructor
 import java.util.Collections
 import java.util.IdentityHashMap
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 
 /**
  * 微信普通转账领取/退回 API。

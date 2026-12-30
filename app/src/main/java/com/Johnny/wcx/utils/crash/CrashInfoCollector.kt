@@ -335,7 +335,7 @@ object CrashInfoCollector {
 
     /** 第三方模块帧里常出现的前缀；这些不算「别的模块把锅甩过来」。 */
     private val FRAMEWORK_FRAME_PREFIXES = arrayOf(
-        "de.robv.android.xposed", "android.", "com.android.", "com.tencent.", "java.", "kotlin.",
+        "com.Johnny.wcx.loader.compat", "android.", "com.android.", "com.tencent.", "java.", "kotlin.",
     )
 
     /**

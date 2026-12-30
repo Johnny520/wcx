@@ -5,8 +5,8 @@ import android.content.res.Resources
 import com.Johnny.wcx.utils.HostInfo
 import android.util.TypedValue
 import com.Johnny.wcx.utils.WeLogger
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import org.xmlpull.v1.XmlPullParserException
 import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicInteger

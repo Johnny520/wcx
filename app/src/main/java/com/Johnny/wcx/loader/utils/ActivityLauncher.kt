@@ -9,7 +9,7 @@ import com.Johnny.wcx.constants.PackageNames
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.hookAfterDirectly
-import de.robv.android.xposed.XposedHelpers
+import com.Johnny.wcx.loader.compat.XposedHelpers
 import dev.ujhhgtg.reflekt.reflekt
 
 /**

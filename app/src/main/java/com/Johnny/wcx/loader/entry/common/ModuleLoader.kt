@@ -25,6 +25,13 @@ object ModuleLoader {
         savedModulePath = modulePath
     }
 
+    @JvmStatic
+    fun getHookBridge(): IHookBridge? = savedHookBridge
+
+    @JvmStatic
+    fun getHostClassLoader(): ClassLoader? =
+        if (::savedHostClassLoader.isInitialized) savedHostClassLoader else null
+
     @Suppress("unused")
     @JvmStatic
     fun init(

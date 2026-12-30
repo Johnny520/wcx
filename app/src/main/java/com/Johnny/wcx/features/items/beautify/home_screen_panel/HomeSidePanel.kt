@@ -735,7 +735,7 @@ object HomeSidePanel : SwitchFeature() {
             observedToolbarProfileHosts.clear()
             animator?.cancel()
             animator = null
-            tabsAdapterHookHandles.forEach { (it as? de.robv.android.xposed.XC_MethodHook.Unhook)?.unhook() }
+            tabsAdapterHookHandles.forEach { (it as? com.Johnny.wcx.loader.compat.XC_MethodHook.Unhook)?.unhook() }
             tabsAdapterHookHandles.clear()
             panelState.close()
             pendingSyncFlags = 0

@@ -1,7 +1,7 @@
 package com.Johnny.wcx.features.items.home_screen_menu
 
 import com.tencent.mm.ui.LauncherUI
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.BuildConfig
 import com.Johnny.wcx.features.api.ui.WeHomeScreenPopupMenuApi
 import com.Johnny.wcx.features.api.ui.WeSettingsInjector

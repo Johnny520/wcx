@@ -25,7 +25,7 @@ object OpenConversationMenu : SwitchFeature(), WeHomeScreenPopupMenuApi.IMenuIte
         WeHomeScreenPopupMenuApi.removeProvider(this)
     }
 
-    override fun getMenuItems(param: de.robv.android.xposed.XC_MethodHook.MethodHookParam): List<WeHomeScreenPopupMenuApi.MenuItem> {
+    override fun getMenuItems(param: com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam): List<WeHomeScreenPopupMenuApi.MenuItem> {
         return listOf(
             WeHomeScreenPopupMenuApi.MenuItem(
                 777025, ("跳转对话"), ChatInfoIcon

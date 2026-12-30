@@ -43,7 +43,7 @@ object SplitGroupChats : ClickableFeature() {
 
     private fun hookBeforeOnDestroy(method: java.lang.reflect.Method, callback: () -> Unit) {
         try {
-            de.robv.android.xposed.XposedBridge.hookMethod(method, object : de.robv.android.xposed.XC_MethodHook() {
+            com.Johnny.wcx.loader.compat.XposedBridge.hookMethod(method, object : com.Johnny.wcx.loader.compat.XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     callback()
                 }

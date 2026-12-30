@@ -2,7 +2,7 @@ package h.Hchat.utils;
 
 import com.Johnny.wcx.utils.WeLogger;
 
-import de.robv.android.xposed.XposedBridge;
+import com.Johnny.wcx.loader.compat.XposedBridge;
 
 /**
  * Hchat 侧日志。

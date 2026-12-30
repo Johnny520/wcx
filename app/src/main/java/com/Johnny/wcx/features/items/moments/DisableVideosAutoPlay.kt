@@ -22,8 +22,8 @@ import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.getTopMostActivity
 import com.Johnny.wcx.utils.reflection.ClassLoaders
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 
 /**
  * 禁止朋友圈信息流里的视频自动播放：滑动、停留、封面动画结束都不播；

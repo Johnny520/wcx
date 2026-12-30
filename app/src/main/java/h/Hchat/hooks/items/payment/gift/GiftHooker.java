@@ -5,7 +5,7 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.List;
 
-import de.robv.android.xposed.XposedBridge;
+import com.Johnny.wcx.loader.compat.XposedBridge;
 
 import h.Hchat.dexkit.DexFinder;
 import h.Hchat.utils.HLog;

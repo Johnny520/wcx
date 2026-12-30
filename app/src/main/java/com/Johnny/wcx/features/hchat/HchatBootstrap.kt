@@ -26,7 +26,7 @@ import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
 import h.Hchat.ui.UIRegistry
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import com.Johnny.wcx.loader.compat.XC_LoadPackage
 import h.Hchat.dexkit.DexKitQueryBridge
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.DexKitCacheBridge

@@ -6,9 +6,9 @@ import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.reflection.ClassLoaders
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.invokeOriginal
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XC_MethodReplacement
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodReplacement
+import com.Johnny.wcx.loader.compat.XposedBridge
 
 /**
  * 聊天页「附近直播」浮窗崩溃防御。

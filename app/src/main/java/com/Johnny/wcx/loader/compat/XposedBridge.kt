@@ -1,0 +1,85 @@
+package com.Johnny.wcx.loader.compat
+
+import com.Johnny.wcx.loader.abc.IHookBridge
+import com.Johnny.wcx.loader.entry.common.ModuleLoader
+import com.Johnny.wcx.utils.WeLogger
+import java.lang.reflect.Constructor
+import java.lang.reflect.Member
+import java.lang.reflect.Method
+
+internal fun requireHookBridge(): IHookBridge =
+    ModuleLoader.getHookBridge()
+        ?: error("HookBridge 尚未初始化，无法安装 hook")
+
+internal fun wrapCallback(callback: XC_MethodHook): IHookBridge.IMemberHookCallback =
+    object : IHookBridge.IMemberHookCallback {
+        override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
+            callback.beforeHookedMethod(XC_MethodHook.MethodHookParam(param))
+        }
+        override fun afterHookedMember(param: IHookBridge.IMemberHookParam) {
+            callback.afterHookedMethod(XC_MethodHook.MethodHookParam(param))
+        }
+    }
+
+/** XposedBridge 兼容实现：全部 API 转发到当前 flavor 的 IHookBridge。 */
+object XposedBridge {
+
+    private const val TAG = "XposedCompat"
+
+    fun hookMethod(method: Member, callback: XC_MethodHook): XC_MethodHook.Unhook {
+        val handle = requireHookBridge().hookMethod(method, wrapCallback(callback), callback.priority)
+        return XC_MethodHook.Unhook(handle)
+    }
+
+    fun hookAllMethods(
+        clazz: Class<*>,
+        methodName: String,
+        callback: XC_MethodHook,
+    ): Set<XC_MethodHook.Unhook> {
+        val bridge = requireHookBridge()
+        val result = LinkedHashSet<XC_MethodHook.Unhook>()
+        for (method in clazz.declaredMethods) {
+            if (method.name != methodName) continue
+            val handle = runCatching {
+                bridge.hookMethod(method, wrapCallback(callback), callback.priority)
+            }.getOrElse {
+                WeLogger.w(TAG, "hookAllMethods 跳过 ${clazz.name}.$methodName：${it.message}")
+                continue
+            }
+            result += XC_MethodHook.Unhook(handle)
+        }
+        return result
+    }
+
+    fun hookAllConstructors(
+        clazz: Class<*>,
+        callback: XC_MethodHook,
+    ): Set<XC_MethodHook.Unhook> {
+        val bridge = requireHookBridge()
+        val result = LinkedHashSet<XC_MethodHook.Unhook>()
+        for (ctor in clazz.declaredConstructors) {
+            val handle = runCatching {
+                bridge.hookMethod(ctor, wrapCallback(callback), callback.priority)
+            }.getOrElse {
+                WeLogger.w(TAG, "hookAllConstructors 跳过 ${clazz.name}：${it.message}")
+                continue
+            }
+            result += XC_MethodHook.Unhook(handle)
+        }
+        return result
+    }
+
+    fun invokeOriginalMethod(
+        method: Method,
+        thisObject: Any?,
+        vararg args: Any?,
+    ): Any? = requireHookBridge().invokeOriginalMethod(method, thisObject, *args)
+
+    fun log(text: String) = WeLogger.i(TAG, text)
+
+    fun log(error: Throwable) = WeLogger.e(TAG, "XposedBridge.log", error)
+
+    fun getXposedVersion(): Int = requireHookBridge().apiLevel
+
+    fun deoptimize(method: Member): Boolean = requireHookBridge().deoptimize(method)
+}

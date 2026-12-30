@@ -2,7 +2,7 @@ package h.Hchat.hooks.items.moments
 
 import android.content.Context
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.sns.SnsContentTypes

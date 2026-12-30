@@ -47,7 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.conversation.BaseConversationUI
 import com.tencent.mm.ui.conversation.ConvBoxServiceConversationUI
@@ -860,8 +860,8 @@ object ConversationAggregation : ClickableFeature(),
                     disableMemberTransition(param.thisObject as? Activity ?: return)
                 }
             }
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard)
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard)
+            com.Johnny.wcx.loader.compat.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard)
+            com.Johnny.wcx.loader.compat.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard)
             WeLogger.i(TAG, "activity transition guard installed")
         }.onFailure { WeLogger.w(TAG, "activity transition guard failed", it) }
 

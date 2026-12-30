@@ -3,7 +3,7 @@ package com.Johnny.wcx.features.items.profile
 import android.view.View
 import android.widget.TextView
 import com.tencent.mm.plugin.setting.ui.setting.EditSignatureUI
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.toClass
 import com.Johnny.wcx.constants.PackageNames
