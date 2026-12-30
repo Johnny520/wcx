@@ -34,7 +34,9 @@ internal object AudioTransformSegmenter {
         startMillis: Long = 0L,
         endMillis: Long? = null,
         cancelled: AtomicBoolean,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        /** 可选 PCM 编辑回调（变速/增益/淡入淡出/去静音）；为 null 时行为完全不变。 */
+        editPcm: ((File, Int) -> Unit)? = null
     ): AudioTransformSegmentBatch {
         require(durationSeconds >= AudioTransformSettings.MIN_SPLIT_DURATION_SECONDS) {
             "每段时长最少为 ${AudioTransformSettings.MIN_SPLIT_DURATION_SECONDS} 秒"
@@ -83,6 +85,8 @@ internal object AudioTransformSegmenter {
                     val partSilk = File(workDir, "part_${index + 1}.silk")
                     val written = copyPart(input, partPcm, partBytes, cancelled)
                     check(written == partBytes) { "读取第 ${index + 1} 段音频失败" }
+                    editPcm?.invoke(partPcm, decode.sampleRate)
+                    checkCancelled(cancelled)
                     val code = bridge.pcmToSilk(
                         partPcm.absolutePath,
                         partSilk.absolutePath,
