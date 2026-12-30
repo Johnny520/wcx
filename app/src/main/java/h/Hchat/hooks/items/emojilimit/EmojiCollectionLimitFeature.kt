@@ -1,6 +1,6 @@
 package h.Hchat.hooks.items.emojilimit
 
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.preferences.WePrefs
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature

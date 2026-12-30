@@ -74,10 +74,13 @@ object XposedBridge {
     }
 
     fun invokeOriginalMethod(
-        method: Method,
+        method: Member,
         thisObject: Any?,
-        vararg args: Any?,
-    ): Any? = requireHookBridge().invokeOriginalMethod(method, thisObject, *args)
+        args: Array<Any?>,
+    ): Any? {
+        val m = method as? Method ?: error("invokeOriginalMethod 仅支持 Method：$method")
+        return requireHookBridge().invokeOriginalMethod(m, thisObject, args)
+    }
 
     fun log(text: String) = WeLogger.i(TAG, text)
 

@@ -3,6 +3,8 @@ package com.Johnny.wcx.loader.compat;
 import com.Johnny.wcx.loader.abc.IHookBridge;
 
 import java.lang.reflect.Member;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * legacy XC_MethodHook 兼容类。
@@ -90,6 +92,22 @@ public abstract class XC_MethodHook {
 
         public boolean hasThrowable() {
             return throwable != null;
+        }
+
+        @SuppressWarnings("unchecked")
+        public void setObjectExtra(String key, Object value) {
+            Map<String, Object> map = (Map<String, Object>) delegate.getExtra();
+            if (map == null) {
+                map = new HashMap<>();
+                delegate.setExtra(map);
+            }
+            map.put(key, value);
+        }
+
+        @SuppressWarnings("unchecked")
+        public Object getObjectExtra(String key) {
+            Map<String, Object> map = (Map<String, Object>) delegate.getExtra();
+            return map == null ? null : map.get(key);
         }
     }
 
