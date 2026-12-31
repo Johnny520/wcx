@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import java.lang.reflect.Method
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -90,6 +91,20 @@ object DisableVideosAutoPlay : SwitchFeature() {
     @Volatile
     private var lastTapAt = 0L
 
+    /** 8.0.80: resumePlay=K()V / resumeByDataGain=J()Z / pausePlay=F()V；
+     *  8.0.81: resumePlay=L()V / resumeByDataGain=K()Z / pausePlay=G()V。 */
+    private fun findResumePlay(clazz: Class<*>): Method? =
+        listOf("L", "K").mapNotNull { runCatching { clazz.getDeclaredMethod(it) }.getOrNull() }
+            .firstOrNull { it.returnType == Void.TYPE && it.parameterTypes.isEmpty() }
+
+    private fun findResumeByDataGain(clazz: Class<*>): Method? =
+        listOf("K", "J").mapNotNull { runCatching { clazz.getDeclaredMethod(it) }.getOrNull() }
+            .firstOrNull { it.returnType == java.lang.Boolean.TYPE && it.parameterTypes.isEmpty() }
+
+    private fun findPausePlay(clazz: Class<*>): Method? =
+        listOf("G", "F").mapNotNull { runCatching { clazz.getDeclaredMethod(it) }.getOrNull() }
+            .firstOrNull { it.returnType == Void.TYPE && it.parameterTypes.isEmpty() }
+
     override fun onEnable() {
         val classes = videoClassNames.mapNotNull { name ->
             val clazz = runCatching { Class.forName(name, false, ClassLoaders.HOST) }.getOrNull()
@@ -109,39 +124,11 @@ object DisableVideosAutoPlay : SwitchFeature() {
 
         var installed = 0
         classes.forEach { clazz ->
-            clazz.declaredMethods.forEach { method ->
-                if (method.parameterTypes.isNotEmpty()) return@forEach
-                val isResumePlay = method.name == "K" && method.returnType == Void.TYPE
-                val isResumeByDataGain =
-                    method.name == "J" && method.returnType == java.lang.Boolean.TYPE
-                val isPrepared = method.name == "onPrepared" && method.returnType == Void.TYPE
-
-                // onPrepared 不能拦：拦掉它微信会一直停在「准备中」，界面上就是加载圈一直转
-                //（下载由 S()V 负责、准备由 A()V 负责，这两个也一并放行）。
-                // 正确做法是放行它、执行完立即暂停（F()V 的日志串是 "%d pause play"）。
-                if (isPrepared) {
-                    runCatching {
-                        XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
-                                val view = param.thisObject as? View ?: return
-                                if (isPlayerPage(view.context)) return
-                                if (SystemClock.elapsedRealtime() - lastTapAt < TAP_WINDOW_MS) return
-                                val paused = runCatching {
-                                    view.javaClass.getMethod("F").invoke(view)
-                                }.isSuccess
-                                attachBadge(view)
-                                WeLogger.i(
-                                    TAG,
-                                    "onPrepared 后立即暂停：${clazz.simpleName} paused=$paused",
-                                )
-                            }
-                        })
-                        installed++
-                    }.onFailure { WeLogger.e(TAG, "hook ${clazz.simpleName}#onPrepared 失败", it) }
-                    return@forEach
-                }
-
-                if (!isResumePlay && !isResumeByDataGain) return@forEach
+            val targets = listOfNotNull(
+                findResumePlay(clazz)?.let { it to false },
+                findResumeByDataGain(clazz)?.let { it to true }
+            )
+            targets.forEach { (method, isResumeByDataGain) ->
                 runCatching {
                     XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
@@ -156,19 +143,13 @@ object DisableVideosAutoPlay : SwitchFeature() {
                                 return
                             }
                             param.result = if (isResumeByDataGain) false else null
-                            WeLogger.i(
-                                TAG,
-                                "拦截信息流自动播放：${clazz.simpleName}#${method.name}",
-                            )
+                            WeLogger.i(TAG, "已拦截自动播放 ${clazz.simpleName}#${method.name}")
                         }
                     })
                     installed++
-                }.onFailure {
-                    WeLogger.e(TAG, "hook ${clazz.simpleName}#${method.name} 失败", it)
-                }
+                }.onFailure { WeLogger.e(TAG, "hook ${clazz.simpleName}#${method.name} 失败", it) }
             }
         }
-
         if (installed == 0) {
             WeLogger.e(TAG, "播放方法一个都没 hook 上，禁止自动播放不生效")
         } else {
@@ -194,11 +175,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
      */
     private fun hookPauseBadge(classes: List<Class<*>>) {
         classes.forEach { clazz ->
-            val pause = runCatching {
-                clazz.getDeclaredMethod("F").takeIf {
-                    it.returnType == Void.TYPE && it.parameterTypes.isEmpty()
-                }
-            }.getOrNull() ?: return@forEach
+            val pause = findPausePlay(clazz) ?: return@forEach
             runCatching {
                 XposedBridge.hookMethod(pause, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
@@ -207,7 +184,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
                         attachBadge(view)
                     }
                 })
-            }.onFailure { WeLogger.w(TAG, "hook ${clazz.simpleName}#F 失败", it) }
+            }.onFailure { WeLogger.w(TAG, "hook ${clazz.simpleName}#${pause.name} 失败", it) }
         }
     }
 
