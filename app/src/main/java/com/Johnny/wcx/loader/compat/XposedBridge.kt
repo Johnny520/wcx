@@ -30,11 +30,13 @@ object XposedBridge {
 
     private const val TAG = "XposedCompat"
 
+    @JvmStatic
     fun hookMethod(method: Member, callback: XC_MethodHook): XC_MethodHook.Unhook {
         val handle = requireHookBridge().hookMethod(method, wrapCallback(callback), callback.priority)
         return XC_MethodHook.Unhook(handle)
     }
 
+    @JvmStatic
     fun hookAllMethods(
         clazz: Class<*>,
         methodName: String,
@@ -55,6 +57,7 @@ object XposedBridge {
         return result
     }
 
+    @JvmStatic
     fun hookAllConstructors(
         clazz: Class<*>,
         callback: XC_MethodHook,
@@ -73,6 +76,7 @@ object XposedBridge {
         return result
     }
 
+    @JvmStatic
     fun invokeOriginalMethod(
         method: Member?,
         thisObject: Any?,
@@ -82,11 +86,15 @@ object XposedBridge {
         return requireHookBridge().invokeOriginalMethod(m, thisObject, args ?: emptyArray())
     }
 
+    @JvmStatic
     fun log(text: String) = WeLogger.i(TAG, text)
 
+    @JvmStatic
     fun log(error: Throwable) = WeLogger.e(TAG, "XposedBridge.log", error)
 
+    @JvmStatic
     fun getXposedVersion(): Int = requireHookBridge().apiLevel
 
+    @JvmStatic
     fun deoptimize(method: Member): Boolean = requireHookBridge().deoptimize(method)
 }

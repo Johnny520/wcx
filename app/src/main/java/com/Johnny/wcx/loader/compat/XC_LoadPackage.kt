@@ -4,13 +4,13 @@ import android.content.pm.ApplicationInfo
 
 /** legacy callbacks.XC_LoadPackage.LoadPackageParam 兼容容器。 */
 class XC_LoadPackage {
-    data class LoadPackageParam(
-        var packageName: String = "",
-        var processName: String = "",
-        var classLoader: ClassLoader? = null,
-        var appInfo: ApplicationInfo? = null,
-        var isFirstApplication: Boolean = false,
-    )
+    class LoadPackageParam {
+        @JvmField var packageName: String = ""
+        @JvmField var processName: String = ""
+        @JvmField var classLoader: ClassLoader? = null
+        @JvmField var appInfo: ApplicationInfo? = null
+        @JvmField var isFirstApplication: Boolean = false
+    }
 }
 
 /** legacy callbacks.XCallback 常量兼容。 */
