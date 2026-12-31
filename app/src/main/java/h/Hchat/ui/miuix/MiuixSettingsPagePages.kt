@@ -4503,15 +4503,16 @@ internal fun ContactPickerPage(
             BottomActionBar(
                 primaryText = if (request.multiSelect) (multiConfirmText ?: "保存选择") else request.singleConfirmText,
                 onPrimaryClick = {
-                    if (request.preserveMissingSelections && (loading || error.isNotEmpty())) {
+                    val blocked = request.preserveMissingSelections && (loading || error.isNotEmpty())
+                    if (blocked) {
                         Toast.makeText(context, if (loading) "列表尚在加载，请稍后保存" else "列表读取失败，请返回后重试", Toast.LENGTH_SHORT).show()
-                        return@onPrimaryClick
-                    }
-                    val picked = contacts.filter { selectedIds.contains(it.id) }
-                    if (picked.isEmpty() && !request.multiSelect) {
-                        Toast.makeText(context, "请选择联系人", Toast.LENGTH_SHORT).show()
                     } else {
-                        onConfirm(picked)
+                        val picked = contacts.filter { selectedIds.contains(it.id) }
+                        if (picked.isEmpty() && !request.multiSelect) {
+                            Toast.makeText(context, "请选择联系人", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onConfirm(picked)
+                        }
                     }
                 },
                 secondaryText = "返回",
