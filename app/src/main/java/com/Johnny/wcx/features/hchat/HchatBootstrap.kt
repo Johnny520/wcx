@@ -90,17 +90,21 @@ object HchatBootstrap {
                         // WCX 的 libxposed 加载链没有 LoadPackageParam；api-82 jar 里该类构造器均不可用
                         // （无参与 (String) 都不存在）。优先取 legacy 入口缓存的真实 lpparam，
                         // 取不到就传 null（LegacyChatInputFeature 已改为不依赖 lpparam）。
+                        // standard(API 102) flavor 不含 xp51 legacy 入口，用反射探测，
+                        // 仅在 legacy flavor 存在该类时转换真实 lpparam，standard 直接降级为 null。
                         val lpparam = runCatching {
-                            com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
-                        }.getOrNull()?.let { legacy ->
+                            val entry = Class.forName("com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry")
+                            val legacy = entry.getMethod("getLoadPackageParam").invoke(null) ?: return@runCatching null
+                            fun legacyField(name: String): Any? =
+                                runCatching { legacy.javaClass.getField(name).get(legacy) }.getOrNull()
                             com.Johnny.wcx.loader.compat.XC_LoadPackage.LoadPackageParam().apply {
-                                packageName = legacy.packageName
-                                processName = legacy.processName
-                                classLoader = legacy.classLoader
-                                appInfo = legacy.appInfo
-                                isFirstApplication = legacy.isFirstApplication
+                                packageName = legacyField("packageName") as? String ?: ""
+                                processName = legacyField("processName") as? String ?: ""
+                                classLoader = legacyField("classLoader") as? ClassLoader
+                                appInfo = legacyField("appInfo") as? android.content.pm.ApplicationInfo
+                                isFirstApplication = (legacyField("isFirstApplication") as? Boolean) == true
                             }
-                        }
+                        }.getOrNull()
                         // DexFinder / DexBridgeHolder 走官方空闲回收托管（30 秒空闲释放 native 资源）
                         DexKitCacheBridge.idleTimeoutMillis = 30_000L
                         val queryBridge = DexKitQueryBridge("wcx-boot:" + apkPath.hashCode(), apkPath)
