@@ -60,7 +60,7 @@ internal fun VoiceStudioEmbedded(onBack: () -> Unit) {
         }
         return
     }
-    VoiceStudioBody(activity = activity, initialMode = VoiceStudioMode.ONLINE_TTS, onBack = onBack)
+    VoiceStudioBody(activity = activity, initialMode = VoiceStudioMode.TTS, onBack = onBack)
 }
 
 @Composable

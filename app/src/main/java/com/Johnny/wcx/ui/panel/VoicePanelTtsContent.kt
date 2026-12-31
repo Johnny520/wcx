@@ -147,7 +147,7 @@ private fun TtsModeSelector(
         item { TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM) { onModeChange(TtsMode.SYSTEM) } }
         item { TtsModeOption("Edge TTS", mode == TtsMode.EDGE) { onModeChange(TtsMode.EDGE) } }
         item { TtsModeOption("克隆语音", mode == TtsMode.CLONE) { onModeChange(TtsMode.CLONE) } }
-        item { TtsModeOption("在线合成", mode == TtsMode.ONLINE) { onModeChange(TtsMode.ONLINE) } }
+        item { TtsModeOption("文本转语音", mode == TtsMode.ONLINE) { onModeChange(TtsMode.ONLINE) } }
     }
 }
 
