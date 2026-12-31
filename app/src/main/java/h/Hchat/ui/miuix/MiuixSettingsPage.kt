@@ -15855,6 +15855,7 @@ internal fun ZombieCheckMainPage(
     }
 }
 
+@Composable
 internal fun AdvancedPinMiuixPage(
     context: Context,
     provider: FeatureSettingsProvider,
