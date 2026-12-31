@@ -42,7 +42,6 @@ import com.Johnny.wcx.utils.reflection.ClassLoaders
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.reflect.Field
-import java.lang.reflect.Modifier
 import java.lang.reflect.Method
 import java.util.LinkedList
 
@@ -187,7 +186,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     private fun clearFakeComments(snsId: Long) {
         val old = configs.remove(snsId) ?: return
         saveConfigs()
+        var updatedObj: SnsObject? = null
         val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
+            updatedObj = obj
             val listField = runCatching { obj.javaClass.getField("CommentUserList") }.getOrNull()
             @Suppress("UNCHECKED_CAST")
             val list = listField?.get(obj) as? MutableList<Any>
@@ -759,7 +760,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         var c: Class<*>? = activity.javaClass
         while (c != null && c != Any::class.java) {
             for (f in c.declaredFields) {
-                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                if (Modifier.isStatic(f.modifiers)) continue
                 val v = runCatching { f.isAccessible = true; f.get(activity) }.getOrNull() ?: continue
                 val matched = when (v) {
                     is Number -> v.toLong() == snsId
@@ -800,7 +801,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             var c: Class<*>? = obj.javaClass
             while (c != null && c != Any::class.java) {
                 for (f in c.declaredFields) {
-                    if (java.lang.reflect.Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
+                    if (Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
                     val v = runCatching { f.isAccessible = true; f.get(obj) }.getOrNull() ?: continue
                     if (v is SnsObject || v is androidx.recyclerview.widget.RecyclerView.Adapter<*> ||
                         v is android.widget.ListAdapter || v is List<*> || v is android.view.View
