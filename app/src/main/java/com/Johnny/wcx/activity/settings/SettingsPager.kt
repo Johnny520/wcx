@@ -703,6 +703,7 @@ private fun PrefSwitch(
         onCheckedChange = {
             checked = it
             WePrefs.putBool(key, it)
+            com.Johnny.wcx.features.hchat.HchatBootstrap.setLabSwitch(key, it)
         },
     )
 }

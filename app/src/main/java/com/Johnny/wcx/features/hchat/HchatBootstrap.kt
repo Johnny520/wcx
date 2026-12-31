@@ -9,6 +9,7 @@ import h.Hchat.dexkit.DexBridgeHolder
 import h.Hchat.dexkit.DexFinder
 import h.Hchat.event.EventBus
 import h.Hchat.hooks.core.DexInstallScheduler
+import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.Feature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.api.core.WechatApiFeature
@@ -53,6 +54,44 @@ object HchatBootstrap {
     @Volatile
     var bootstrapped: Boolean = false
         private set
+
+    /** 实验室里由本引导按 WePrefs 开关按需安装的 Hchat Feature。 */
+    val LAB_SWITCH_KEYS = setOf(
+        "glass_top_bar_enable", "glass_bottom_bar_enable",
+        "glass_quick_toolbar_enable", "auto_gift_enable"
+    )
+
+    @Volatile private var runtimeContext: FeatureContext? = null
+    private val labFeatures = java.util.concurrent.ConcurrentHashMap<String, BaseFeature>()
+
+    /** 实验室开关变化时即时安装/卸载对应 Feature，无需重启微信。 */
+    fun setLabSwitch(key: String, enabled: Boolean) {
+        if (key !in LAB_SWITCH_KEYS) return
+        val ctx = runtimeContext ?: return
+        val factory: (() -> BaseFeature)? = when (key) {
+            "glass_top_bar_enable" -> ::FloatingChatTopBarFeature
+            "glass_bottom_bar_enable" -> ::FloatingChatFooterFeature
+            "glass_quick_toolbar_enable" -> ::QuickToolbarFeature
+            "auto_gift_enable" -> ::AutoGiftFeature
+            else -> null
+        } ?: return
+        runCatching {
+            if (enabled) {
+                if (!labFeatures.containsKey(key)) {
+                    val feature = factory()
+                    feature.onInit(ctx)
+                    feature.install(ctx)
+                    labFeatures[key] = feature
+                    WeLogger.i(TAG, "实验室开关即时安装: $key")
+                }
+            } else {
+                labFeatures.remove(key)?.let { feature ->
+                    feature.onDestroy(ctx)
+                    WeLogger.i(TAG, "实验室开关即时卸载: $key")
+                }
+            }
+        }.onFailure { WeLogger.e(TAG, "实验室开关切换失败: $key", it) }
+    }
 
     fun install(hostContext: Context) {
         if (!android.os.Process.is64Bit()) {
@@ -124,6 +163,7 @@ object HchatBootstrap {
                             bridgeHolder,
                             UIRegistry.get()
                         )
+                        runtimeContext = context
 
                         // 4. 只装脚本最小集：先 onInit（注册设置 provider），再 install。
                         // 群成员变动提醒 = Hchat 的「进退群监控」（上游 groupleave 包完整实现：
@@ -172,6 +212,16 @@ object HchatBootstrap {
                                     continue
                                 }
                                 feature.install(context)
+                                if (feature is BaseFeature) {
+                                    val labKey = when (feature) {
+                                        is FloatingChatTopBarFeature -> "glass_top_bar_enable"
+                                        is FloatingChatFooterFeature -> "glass_bottom_bar_enable"
+                                        is QuickToolbarFeature -> "glass_quick_toolbar_enable"
+                                        is AutoGiftFeature -> "auto_gift_enable"
+                                        else -> null
+                                    }
+                                    if (labKey != null) labFeatures[labKey] = feature
+                                }
                                 WeLogger.i(TAG, "feature 已安装: ${feature.featureId()}")
                             } catch (t: Throwable) {
                                 WeLogger.e(TAG, "install 失败: ${feature.featureId()}", t)
