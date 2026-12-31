@@ -48,6 +48,12 @@ public abstract class XC_MethodHook {
     }
 
     public static class MethodHookParam {
+        /**
+         * before 阶段的「未改写」哨兵。libxposed 桥的 result setter 会触发 skipOriginal，
+         * 因此必须区分「回调没有设置 result」与「回调显式设置了 result = null」。
+         */
+        private static final Object UNSET = new Object();
+
         public Member method;
         public Object thisObject;
         public Object[] args;
@@ -55,27 +61,39 @@ public abstract class XC_MethodHook {
         public Throwable throwable;
 
         private final IHookBridge.IMemberHookParam delegate;
+        private final Object initialResult;
+        private final Throwable initialThrowable;
 
-        MethodHookParam(IHookBridge.IMemberHookParam delegate) {
+        MethodHookParam(IHookBridge.IMemberHookParam delegate, boolean isBefore) {
             this.delegate = delegate;
-            syncFromDelegate();
-        }
-
-        void syncFromDelegate() {
             this.method = delegate.getMember();
             this.thisObject = delegate.getThisObject();
             this.args = delegate.getArgs();
-            this.result = delegate.getResult();
-            this.throwable = delegate.getThrowable();
+            if (isBefore) {
+                this.result = UNSET;
+                this.throwable = UNSET;
+                this.initialResult = UNSET;
+                this.initialThrowable = UNSET;
+            } else {
+                this.result = delegate.getResult();
+                this.throwable = delegate.getThrowable();
+                this.initialResult = this.result;
+                this.initialThrowable = this.throwable;
+            }
         }
 
-        void syncToDelegate() {
-            delegate.setResult(this.result);
-            delegate.setThrowable(this.throwable);
+        void syncToDelegate(boolean isBefore) {
+            if (isBefore) {
+                if (result != UNSET) delegate.setResult(result);
+                if (throwable != UNSET) delegate.setThrowable(throwable);
+            } else {
+                if (result != initialResult) delegate.setResult(result);
+                if (throwable != initialThrowable) delegate.setThrowable(throwable);
+            }
         }
 
         public Object getResult() {
-            return result;
+            return result == UNSET ? null : result;
         }
 
         public void setResult(Object value) {
@@ -83,7 +101,7 @@ public abstract class XC_MethodHook {
         }
 
         public Throwable getThrowable() {
-            return throwable;
+            return throwable == UNSET ? null : throwable;
         }
 
         public void setThrowable(Throwable error) {
@@ -91,7 +109,7 @@ public abstract class XC_MethodHook {
         }
 
         public boolean hasThrowable() {
-            return throwable != null;
+            return throwable != UNSET && throwable != null;
         }
 
         @SuppressWarnings("unchecked")
