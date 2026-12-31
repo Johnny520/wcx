@@ -416,9 +416,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         saveConfigs()
 
         val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
-            val publishTime = runCatching { obj.createTime.toLong() }.getOrDefault(0L)
+            val publishTime = readPublishTime(obj, snsId)
             val nowSec = System.currentTimeMillis() / 1000L
-            val refreshed = list.map { it.copy(createTime = randomCommentTime(publishTime, nowSec)) }
+            val refreshed = list.map { it.copy(createTime = randomCommentTime(publishTime, nowSec)) }.toMutableList()
             configs[snsId] = refreshed
             saveConfigs()
             injectComments(obj, refreshed)
@@ -472,12 +472,12 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
 
         val snsObj = SnsObject()
         method.invoke(snsObj, buf)
-        val publishTime = runCatching { snsObj.createTime.toLong() }.getOrDefault(0L)
+        val publishTime = readPublishTime(snsObj, snsId)
         val nowSec = System.currentTimeMillis() / 1000L
         val refreshed = list.map { fc ->
             if (publishTime > 0 && fc.createTime in publishTime..nowSec) fc
             else fc.copy(createTime = randomCommentTime(publishTime, nowSec))
-        }
+        }.toMutableList()
         configs[snsId] = refreshed
         injectComments(snsObj, refreshed)
         values.put("attrBuf", snsObj.toByteArray())
@@ -583,6 +583,22 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             detectedTimeField = timeField.name
             WeLogger.i(TAG, "真实评论时间字段[${first.javaClass.name}]: ${timeField.name}(${timeField.type.simpleName})")
         }
+    }
+
+    /** 读取该条朋友圈发布时间（秒）：优先 SnsObject，其次 SnsInfo.getCreateTime()。 */
+    private fun readPublishTime(obj: SnsObject, snsId: Long): Long {
+        val fromObj = readSecondsField(obj, listOf("createTime", "create_time", "CreateTime"))
+        if (fromObj in MIN_REASONABLE_TIME..(System.currentTimeMillis() / 1000L + 86400L)) return fromObj
+        return runCatching {
+            val info = WeMomentsApi.getSnsInfoBySnsId(snsId) ?: return@runCatching 0L
+            (info.javaClass.methods.firstOrNull { it.name == "getCreateTime" && it.parameterCount == 0 }
+                ?.invoke(info) as? Number)?.toLong() ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    private fun readSecondsField(target: Any, names: List<String>): Long {
+        val f = findField(target.javaClass, names, null) ?: return 0L
+        return runCatching { (f.get(target) as? Number)?.toLong() ?: 0L }.getOrDefault(0L)
     }
 
     /** 伪评论时间随机落在 [朋友圈发布时间, 当前真实时间] 闭区间内（秒级）。 */
