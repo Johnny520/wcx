@@ -42,6 +42,7 @@ import com.Johnny.wcx.utils.reflection.ClassLoaders
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 import java.lang.reflect.Method
 import java.util.LinkedList
 
@@ -197,7 +198,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                 runCatching { obj.javaClass.getField("CommentCount").set(obj, list.size) }
             }
         }
-        refreshMomentsLists()
+        refreshMomentsLists(snsId, updatedObj)
         showToast(if (ok) "已清除伪评论" else "已清除配置，刷新朋友圈后生效")
         WeLogger.i(TAG, "已清除伪评论 snsId=$snsId count=${old.size} rewriteOk=$ok")
     }
@@ -415,6 +416,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         configs[snsId] = list
         saveConfigs()
 
+        var updatedObj: SnsObject? = null
         val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
             val publishTime = readPublishTime(obj, snsId)
             val nowSec = System.currentTimeMillis() / 1000L
@@ -422,8 +424,9 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             configs[snsId] = refreshed
             saveConfigs()
             injectComments(obj, refreshed)
+            updatedObj = obj
         }
-        refreshMomentsLists()
+        refreshMomentsLists(snsId, updatedObj)
         val added = list.size - before
         if (ok) {
             showToast("已添加 $added 条伪评论")
@@ -729,7 +732,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
      * 改库后朋友圈列表不会自己刷新（微信只在收到服务端回包时重建列表）。
      * 这里遍历所有存活 Activity，对朋友圈相关页调一次 notifyDataSetChanged。
      */
-    internal fun refreshMomentsLists() {
+    internal fun refreshMomentsLists(snsId: Long? = null, updated: SnsObject? = null) {
         runCatching {
             val atCls = Class.forName("android.app.ActivityThread")
             val current = atCls.getMethod("currentActivityThread").invoke(null) ?: return
@@ -740,20 +743,90 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                     record!!.javaClass.getField("activity").get(record) as? Activity
                 }.getOrNull() ?: return@forEach
                 if (!activity.javaClass.name.startsWith("com.tencent.mm.plugin.sns")) return@forEach
+                if (snsId != null && updated != null && activityMatchesSnsId(activity, snsId)) {
+                    syncCachedSnsObject(activity, updated)
+                    refreshRecyclerIn(activity.window?.decorView, snsId, updated)
+                } else {
+                    refreshRecyclerIn(activity.window?.decorView)
+                }
                 invokeNoArg(activity, "notifyDataSetChanged")
-                refreshRecyclerIn(activity.window?.decorView)
             }
         }.onFailure { WeLogger.w(TAG, "refreshMomentsLists failed: ${it.message}") }
     }
 
-    private fun refreshRecyclerIn(view: android.view.View?) {
+    private fun activityMatchesSnsId(activity: Activity, snsId: Long): Boolean {
+        val unsigned = java.lang.Long.toUnsignedString(snsId)
+        var c: Class<*>? = activity.javaClass
+        while (c != null && c != Any::class.java) {
+            for (f in c.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                val v = runCatching { f.isAccessible = true; f.get(activity) }.getOrNull() ?: continue
+                val matched = when (v) {
+                    is Number -> v.toLong() == snsId
+                    is String -> v == unsigned || v == snsId.toString()
+                    else -> false
+                }
+                if (matched) return true
+            }
+            c = c.superclass
+        }
+        return false
+    }
+
+    /** 把数据库里的新 SnsObject 同步到详情页内存缓存，使评论/点赞即时可见。 */
+    private fun syncCachedSnsObject(holder: Any, updated: SnsObject) {
+        val copyFields = listOf(
+            "CommentUserList", "CommentUserListCount", "CommentCount",
+            "LikeUserList", "LikeUserListCount", "LikeCount", "LikeFlag"
+        )
+        val visited = java.util.IdentityHashMap<Any, Boolean>()
+        val queue = ArrayDeque<Any>()
+        queue.add(holder)
+        var scanned = 0
+        while (queue.isNotEmpty() && scanned < 600) {
+            val obj = queue.removeFirst()
+            if (visited.put(obj, true) != null) continue
+            scanned++
+            if (obj is SnsObject && obj !== updated) {
+                copyFields.forEach { name ->
+                    runCatching {
+                        val src = findField(updated.javaClass, listOf(name), null) ?: return@runCatching
+                        val dst = findField(obj.javaClass, listOf(name), null) ?: return@runCatching
+                        dst.set(obj, src.get(updated))
+                    }
+                }
+                continue
+            }
+            var c: Class<*>? = obj.javaClass
+            while (c != null && c != Any::class.java) {
+                for (f in c.declaredFields) {
+                    if (Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
+                    val v = runCatching { f.isAccessible = true; f.get(obj) }.getOrNull() ?: continue
+                    if (v is SnsObject || v is androidx.recyclerview.widget.RecyclerView.Adapter<*> ||
+                        v is android.widget.ListAdapter || v is List<*> || v is android.view.View
+                    ) {
+                        queue.add(v)
+                    }
+                }
+                c = c.superclass
+            }
+        }
+    }
+
+    private fun refreshRecyclerIn(view: android.view.View?, snsId: Long? = null, updated: SnsObject? = null) {
         if (view == null) return
         if (view is androidx.recyclerview.widget.RecyclerView) {
+            if (snsId != null && updated != null) view.adapter?.let { syncCachedSnsObject(it, updated) }
             runCatching { view.adapter?.notifyDataSetChanged() }
             return
         }
+        if (view is android.widget.ListView) {
+            if (snsId != null && updated != null) view.adapter?.let { syncCachedSnsObject(it, updated) }
+            runCatching { (view.adapter as? android.widget.BaseAdapter)?.notifyDataSetChanged() }
+            return
+        }
         if (view is android.view.ViewGroup) {
-            for (i in 0 until view.childCount) refreshRecyclerIn(view.getChildAt(i))
+            for (i in 0 until view.childCount) refreshRecyclerIn(view.getChildAt(i), snsId, updated)
         }
     }
 
