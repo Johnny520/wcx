@@ -4337,11 +4337,14 @@ internal fun ContactPickerPage(
     context: Context,
     request: ContactPickerRequest,
     onBack: () -> Unit,
+    candidates: List<ContactOption>? = null,
+    multiConfirmText: String? = null,
+    header: (@Composable () -> Unit)? = null,
     onConfirm: (List<ContactOption>) -> Unit
 ) {
-    var loading by remember(request) { mutableStateOf(true) }
+    var loading by remember(request) { mutableStateOf(candidates == null) }
     var error by remember(request) { mutableStateOf("") }
-    var contacts by remember(request) { mutableStateOf(emptyList<ContactOption>()) }
+    var contacts by remember(request) { mutableStateOf(candidates.orEmpty()) }
     var query by remember(request) { mutableStateOf("") }
     val initialSelectedIds = remember(request) { parseIds(request.existingValue) }
     var selectedIds by remember(request) { mutableStateOf(initialSelectedIds) }
@@ -4371,6 +4374,7 @@ internal fun ContactPickerPage(
     val scrollBehavior = MiuixScrollBehavior()
 
     LaunchedEffect(request) {
+        if (candidates != null) return@LaunchedEffect
         loadContacts(context, request.mode, request.enableLabels) { result, throwable ->
             loading = false
             if (throwable != null) {
@@ -4497,8 +4501,12 @@ internal fun ContactPickerPage(
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = if (request.multiSelect) "保存选择" else request.singleConfirmText,
+                primaryText = if (request.multiSelect) (multiConfirmText ?: "保存选择") else request.singleConfirmText,
                 onPrimaryClick = {
+                    if (request.preserveMissingSelections && (loading || error.isNotEmpty())) {
+                        Toast.makeText(context, if (loading) "列表尚在加载，请稍后保存" else "列表读取失败，请返回后重试", Toast.LENGTH_SHORT).show()
+                        return@onPrimaryClick
+                    }
                     val picked = contacts.filter { selectedIds.contains(it.id) }
                     if (picked.isEmpty() && !request.multiSelect) {
                         Toast.makeText(context, "请选择联系人", Toast.LENGTH_SHORT).show()
@@ -4535,6 +4543,9 @@ internal fun ContactPickerPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
+            if (header != null) {
+                item { header() }
+            }
             if (scopeSelectionEnabled) {
                 item {
                     SettingsCard {
@@ -8046,7 +8057,8 @@ internal data class ContactPickerRequest(
     val enableLabels: Boolean = false,
     val enableGroupLabels: Boolean = true,
     val enableScopeSelection: Boolean = false,
-    val singleConfirmText: String = "发送"
+    val singleConfirmText: String = "发送",
+    val preserveMissingSelections: Boolean = false
 )
 
 internal enum class AutoMessageForwardRoute {
@@ -9414,6 +9426,20 @@ internal fun WeChatContact?.toOption(
         searchAliases = listOf(remarkName, nickname, customWxId)
             .filter { it.isNotBlank() }
             .distinct()
+    )
+}
+
+internal fun sortPickerContacts(rows: List<ContactOption>): List<ContactOption> {
+    val conversationOrder = WeChatApis.conversations()
+        ?.getRecentConversationUsernames(10000)
+        .orEmpty()
+        .mapIndexed { index, username -> username to index }
+        .toMap()
+    return rows.distinctBy { it.id }.sortedWith(
+        compareBy<ContactOption> { conversationOrder[it.id] ?: Int.MAX_VALUE }
+            .thenBy { it.group }
+            .thenBy { it.official }
+            .thenBy { it.label.lowercase(Locale.US) }
     )
 }
 

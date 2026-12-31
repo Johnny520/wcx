@@ -96,6 +96,11 @@ public class WeChatNetworkDispatcher {
         }
     }
 
+    public boolean send(Object request, Object queue) {
+        if (queue != null && queue != dispatcherInstance) return false;
+        return send(request);
+    }
+
     public boolean send(Object request) {
         if (request == null) return false;
         Object realRequest = unwrapRequest(request);

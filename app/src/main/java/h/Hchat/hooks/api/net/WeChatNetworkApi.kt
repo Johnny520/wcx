@@ -74,7 +74,7 @@ class WeChatNetworkApi(
         try {
             KavaReflector.invokeOrThrow(register, queue, type, listener)
             currentCoroutineContext().ensureActive()
-            if (!dispatcher.send(request, queue)) return false
+            if (!dispatcher.send(request)) return false
             return withTimeoutOrNull(timeoutMillis) { result.await() } == true &&
                 dispatcher.currentQueue() === queue
         } finally {

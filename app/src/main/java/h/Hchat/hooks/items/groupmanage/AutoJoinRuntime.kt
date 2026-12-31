@@ -44,7 +44,7 @@ internal object AutoJoinRuntime {
             return
         }
         session = Session(runtime, since, observe)
-        HLog.i("$TAG 已订阅群邀请监听，消息来源就绪=${observe.isAvailable}")
+        com.Johnny.wcx.utils.WeLogger.i("$TAG 已订阅群邀请监听，消息来源就绪=${observe.isAvailable}")
     }
 
     @Synchronized
@@ -125,16 +125,16 @@ internal object AutoJoinRuntime {
             if (!GroupManagementSettings.canAutoJoin(runtime.hostContext(), since, message.talker)) return
             val account = message.selfWxId
             if (account != currentGroupAccount()) {
-                HLog.i("$TAG 当前账号与邀请消息不匹配，已跳过邀请")
+                com.Johnny.wcx.utils.WeLogger.i("$TAG 当前账号与邀请消息不匹配，已跳过邀请")
                 return
             }
             val messageKey = "$account:msg:${message.msgSvrId}"
             val ticketKey = "$account:invite:${invite.ticket.encodeUtf8().sha256().hex()}"
             submitted.entries.removeAll { it.value < now }
             if (messageKey in submitted || ticketKey in submitted) return
-            HLog.i("$TAG 收到群邀请，正在核对本地记录")
+            com.Johnny.wcx.utils.WeLogger.i("$TAG 收到群邀请，正在核对本地记录")
             if (!matchesStored(message, invite, wait = true)) {
-                HLog.i("$TAG 本地记录未通过核对，已跳过邀请")
+                com.Johnny.wcx.utils.WeLogger.i("$TAG 本地记录未通过核对，已跳过邀请")
                 return
             }
             val resolved = resolve(message, invite) ?: return
