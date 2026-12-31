@@ -133,7 +133,7 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
                     CACHE_SPLASH_AD_CHECK_METHOD
                 )?.takeIf(::isSplashAdCheckMethod) ?: return false
                 return runCatching {
-                    hookSplashAdCheckMethod(method, context, android.os.Process.myName() != context.packageName)
+                    hookSplashAdCheckMethod(method, context, context.applicationInfo.processName != context.packageName)
                     installedLoaders.add(loaderKey)
                     true
                 }.getOrElse {
@@ -232,7 +232,7 @@ private fun isSplashAdCheckMethod(method: Method): Boolean {
         method.parameterTypes[0].name.startsWith("com.tencent.mm.plugin.appbrand.")
 }
 
-private fun hookSplashAdCheckMethod(method: Method, context: Context, crossProcess: Boolean) {
+private fun hookSplashAdCheckMethod(method: Method, context: Context, crossProcess: Boolean = false) {
     HookRegistry.get().hook(method, object : XC_MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
             val enabled = if (crossProcess) {
