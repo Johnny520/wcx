@@ -81,7 +81,8 @@ object RepeatMessages : SwitchFeature(), WeChatMessageContextMenuApi.IMenuItemsP
         return runCatching {
             when (msgInfo.type) {
                 MessageType.TEXT ->
-                    if (WeMessageApi.sendText(msgInfo.talker, msgInfo.actualContent)) null
+                    val source = runCatching { msgInfo.msgSource }.getOrNull()?.takeIf { it.isNotBlank() }
+                    if (WeMessageApi.sendText(msgInfo.talker, msgInfo.actualContent, source)) null
                     else "文本发送被微信拒绝"
 
                 MessageType.IMAGE -> repeatImage(msgInfo)
