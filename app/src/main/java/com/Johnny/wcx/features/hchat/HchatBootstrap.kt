@@ -93,13 +93,13 @@ object HchatBootstrap {
                         val lpparam = runCatching {
                             com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
                         }.getOrNull()?.let { legacy ->
-                            com.Johnny.wcx.loader.compat.XC_LoadPackage.LoadPackageParam(
-                                packageName = legacy.packageName,
-                                processName = legacy.processName,
-                                classLoader = legacy.classLoader,
-                                appInfo = legacy.appInfo,
-                                isFirstApplication = legacy.isFirstApplication,
-                            )
+                            com.Johnny.wcx.loader.compat.XC_LoadPackage.LoadPackageParam().apply {
+                                packageName = legacy.packageName
+                                processName = legacy.processName
+                                classLoader = legacy.classLoader
+                                appInfo = legacy.appInfo
+                                isFirstApplication = legacy.isFirstApplication
+                            }
                         }
                         // DexFinder / DexBridgeHolder 走官方空闲回收托管（30 秒空闲释放 native 资源）
                         DexKitCacheBridge.idleTimeoutMillis = 30_000L
