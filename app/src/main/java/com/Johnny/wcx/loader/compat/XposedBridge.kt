@@ -14,14 +14,14 @@ internal fun requireHookBridge(): IHookBridge =
 internal fun wrapCallback(callback: XC_MethodHook): IHookBridge.IMemberHookCallback =
     object : IHookBridge.IMemberHookCallback {
         override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
-            val p = XC_MethodHook.MethodHookParam(param)
+            val p = XC_MethodHook.MethodHookParam(param, true)
             callback.dispatchBefore(p)
-            p.syncToDelegate()
+            p.syncToDelegate(true)
         }
         override fun afterHookedMember(param: IHookBridge.IMemberHookParam) {
-            val p = XC_MethodHook.MethodHookParam(param)
+            val p = XC_MethodHook.MethodHookParam(param, false)
             callback.dispatchAfter(p)
-            p.syncToDelegate()
+            p.syncToDelegate(false)
         }
     }
 
@@ -44,15 +44,19 @@ object XposedBridge {
     ): Set<XC_MethodHook.Unhook> {
         val bridge = requireHookBridge()
         val result = LinkedHashSet<XC_MethodHook.Unhook>()
-        for (method in clazz.declaredMethods) {
-            if (method.name != methodName) continue
-            val handle = runCatching {
-                bridge.hookMethod(method, wrapCallback(callback), callback.priority)
-            }.getOrElse {
-                WeLogger.w(TAG, "hookAllMethods 跳过 ${clazz.name}.$methodName：${it.message}")
-                continue
+        var current: Class<*>? = clazz
+        while (current != null && current != Any::class.java) {
+            for (method in current.declaredMethods) {
+                if (method.name != methodName) continue
+                val handle = runCatching {
+                    bridge.hookMethod(method, wrapCallback(callback), callback.priority)
+                }.getOrElse {
+                    WeLogger.w(TAG, "hookAllMethods 跳过 ${current.name}.$methodName：${it.message}")
+                    continue
+                }
+                result += XC_MethodHook.Unhook(handle)
             }
-            result += XC_MethodHook.Unhook(handle)
+            current = current.superclass
         }
         return result
     }
