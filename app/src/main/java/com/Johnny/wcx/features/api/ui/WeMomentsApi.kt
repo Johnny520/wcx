@@ -1021,20 +1021,30 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             }
             // 8.0.81 的 parseFrom 可能不在 public 方法表里（受保护/包可见/位于父类），
             // getMethod 会抛 NoSuchMethodException。逐层扫描并显式 setAccessible。
+            // 8.0.81 的 SnsObject.parseFrom(byte[]) 是实例方法（需要先 new SnsObject()），
+            // 旧版本可能是静态方法；按实际修饰符分派，避免强制 static 导致解析恒失败。
             val obj = runCatching {
                 var c: Class<*>? = SnsObject::class.java
                 var m: java.lang.reflect.Method? = null
                 while (c != null && m == null) {
                     m = c.declaredMethods.firstOrNull {
                         it.name == "parseFrom" &&
-                            it.parameterTypes.contentEquals(arrayOf(ByteArray::class.java)) &&
-                            java.lang.reflect.Modifier.isStatic(it.modifiers)
+                            it.parameterTypes.contentEquals(arrayOf(ByteArray::class.java))
                     }
                     c = c.superclass
                 }
-                m?.apply { isAccessible = true }?.invoke(null, raw) as? SnsObject
-            }.getOrNull() ?: run {
-                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败")
+                m?.apply { isAccessible = true }?.let { method ->
+                    if (java.lang.reflect.Modifier.isStatic(method.modifiers)) {
+                        method.invoke(null, raw) as? SnsObject
+                    } else {
+                        SnsObject().also { method.invoke(it, raw) }
+                    }
+                }
+            }.getOrElse { error ->
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: SnsObject 解析失败: ${error.message}")
+                return false
+            } ?: run {
+                WeLogger.w(TAG, "rewriteSnsInfoAttrBuf: 未找到 SnsObject.parseFrom(byte[])")
                 return false
             }
             transform(obj)
