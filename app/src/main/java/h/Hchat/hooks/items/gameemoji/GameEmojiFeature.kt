@@ -44,8 +44,6 @@ class GameEmojiFeature : BaseFeature() {
     override fun onFeatureDestroy(context: FeatureContext) {
         HchatStorage.preferences(context.hostContext(), GameEmojiSettings.PREFS_NAME)
             .unregisterOnSharedPreferenceChangeListener(modeListener)
-        DexInstallScheduler.cancel(ID)
-        DexInstallScheduler.cancel(PANEL_ID)
         runtime?.destroy()
         runtime = null
     }
@@ -324,6 +322,17 @@ private class GameEmojiRuntime(
         }
         if (!posted) dialogShowing.set(false)
         return posted
+    }
+
+    // 分流回退与弹窗重放都可能再次进入发送 Hook，只跳过同一次发送的对象。
+    private inline fun <T> withSendingEmoji(emojiInfo: Any, send: () -> T): T {
+        val previous = sendingEmoji.get()
+        sendingEmoji.set(emojiInfo)
+        return try {
+            send()
+        } finally {
+            if (previous == null) sendingEmoji.remove() else sendingEmoji.set(previous)
+        }
     }
 
     private fun replay(pending: PendingSend, selected: GameResult?) {

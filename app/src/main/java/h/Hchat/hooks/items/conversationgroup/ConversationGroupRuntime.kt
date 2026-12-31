@@ -1124,6 +1124,19 @@ object ConversationGroupRuntime {
         }
     }
 
+    /** 刷新当前可见的原生分组页，使优先级/高级置顶变更即时生效。 */
+    fun refreshVisibleGroupPages(): Boolean {
+        val method = nativeGroupRefreshMethod ?: return false
+        val adapters = synchronized(nativeGroupAdapterParents) {
+            nativeGroupAdapterParents.keys.toList()
+        }
+        var refreshed = false
+        adapters.forEach { adapter ->
+            if (KavaReflector.invokeSuccessfully(method, adapter)) refreshed = true
+        }
+        return refreshed
+    }
+
     private fun reorderNativeGroupCursor(
         context: Context,
         parentTalker: String,
@@ -1173,10 +1186,17 @@ object ConversationGroupRuntime {
             originalIndex++
         }
         runCatching { cursor.close() }
+        val priorities = runCatching {
+            com.Johnny.wcx.features.items.chat.SuperConversationPinning.priorities()
+        }.getOrDefault(emptyMap())
         val orderedRows = if (customRanks.isEmpty()) {
-            rows.sortedWith(
-                compareBy<Triple<Int, Int, Array<Any?>>> { it.first }.thenBy { it.second }
-            )
+            (0..2).flatMap { section ->
+                rows.filter { it.first == section }.sortedWith(
+                    compareByDescending<Triple<Int, Int, Array<Any?>>> { item ->
+                        priorities[item.third[usernameIndex]?.toString().orEmpty()] ?: 0
+                    }.thenBy { it.second }
+                )
+            }
         } else {
             (0..2).flatMap { section ->
                 val sectionRows = rows.filter { it.first == section }
@@ -1184,7 +1204,11 @@ object ConversationGroupRuntime {
                     .filterNot { row ->
                         isVirtualTalker(row.third[usernameIndex]?.toString())
                     }
-                    .sortedBy { it.second }
+                    .sortedWith(
+                        compareByDescending<Triple<Int, Int, Array<Any?>>> { row ->
+                            priorities[row.third[usernameIndex]?.toString().orEmpty()] ?: 0
+                        }.thenBy { it.second }
+                    )
                     .iterator()
                 sectionRows.map { row ->
                     if (isVirtualTalker(row.third[usernameIndex]?.toString())) {

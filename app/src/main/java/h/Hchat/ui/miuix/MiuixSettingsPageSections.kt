@@ -5106,12 +5106,13 @@ internal fun loadConversationGroupOptions(
             .filter { it.isNotBlank() }
             .toSet()
     }.getOrDefault(emptySet())
-    val officialIds = runCatching {
+    val officialContacts = runCatching {
         contactApi?.getPickerOfficialAccounts().orEmpty()
-            .map { it.wxId.trim() }
-            .filter { it.isNotBlank() }
-            .toSet()
-    }.getOrDefault(emptySet())
+    }.getOrDefault(emptyList())
+    val officialIds = officialContacts
+        .map { it.wxId.trim() }
+        .filter { it.isNotBlank() }
+        .toSet()
     val labelsByUser = linkedMapOf<String, MutableList<String>>()
     runCatching { contactApi?.getContactLabelList().orEmpty() }
         .getOrDefault(emptyList())
@@ -5183,6 +5184,33 @@ internal fun loadConversationGroupOptions(
                 contact?.customWxId,
                 talker
             ).filter { it.isNotBlank() }.distinct()
+        )
+    }
+    // 微信将订阅号/服务号折叠进 officialaccounts 容器，最近会话查询不一定有 gh_ 明细行，
+    // 直接补全选择器返回的公众号记录，避免「公众号」筛选为空。
+    officialContacts.forEach { contact ->
+        val talker = contact.wxId.trim()
+        if (talker.isBlank() ||
+            ConversationGroupRuntime.isVirtualTalker(talker) ||
+            talker in CONVERSATION_GROUP_EXCLUDED_TALKERS ||
+            result.containsKey(talker)
+        ) return@forEach
+        result[talker] = ContactOption(
+            id = talker,
+            label = contact.pickerDisplayName(false)
+                .orEmpty()
+                .ifBlank { conversationApi.getConversationTitle(talker).ifBlank { talker } },
+            group = false,
+            avatarUrl = contact.avatarUrl.orEmpty(),
+            avatarBackupUrl = contact.avatarBackupUrl.orEmpty(),
+            labels = labelsByUser[talker].orEmpty().distinct(),
+            official = true,
+            extraSummary = ownerLabels[talker].orEmpty(),
+            searchAliases = (listOfNotNull(
+                contact.remarkName,
+                contact.nickname,
+                contact.customWxId
+            ) + talker).filter { it.isNotBlank() }.distinct()
         )
     }
     return ConversationGroupPickerData(

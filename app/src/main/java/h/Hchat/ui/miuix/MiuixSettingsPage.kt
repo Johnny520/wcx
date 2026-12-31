@@ -240,6 +240,8 @@ import h.Hchat.hooks.items.callmedialimit.CallMediaLimitSettings
 import h.Hchat.hooks.items.callmedialimit.CallRingtoneBlockFeature
 import h.Hchat.hooks.items.chattime.ChatTimeStyleFeature
 import h.Hchat.hooks.items.chattime.ChatTimeStyleSettings
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinSettings
 import h.Hchat.hooks.items.conversationgroup.ConversationGroup
 import h.Hchat.hooks.items.conversationgroup.ConversationGroupFeature
 import h.Hchat.hooks.items.conversationgroup.ConversationGroupPickerSupport
@@ -3853,6 +3855,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         SkipGlobalMiniProgramSplashAdsFeature.ID -> listOf("跳过全局小程序开屏广告", "小程序开屏广告", "启动广告", "全局广告")
         FakeLocationFeature.ID -> listOf("虚拟定位", "模拟定位", "小程序定位", "微信地图", "地图选点", "搜索地点", "经纬度", "GPS")
         GameEmojiFeature.ID -> listOf("指定骰子猜拳", "自定义骰子", "骰子点数", "猜拳结果", "剪刀", "石头", "布", "发送时选择")
+        AdvancedPinFeature.ID -> listOf("高级置顶", "取消高级置顶", "会话置顶", "置顶会话", "置顶聊天", "公众号置顶", "服务号置顶", "文件传输助手置顶")
         VoiceForwardFeature.ID -> listOf("语音转发", "语音保存", "合并语音", "合并MP3", "转发弹窗", "好友列表", "群聊列表", "语音列表", "批量转发")
         ScheduledTaskFeature.ID -> listOf("定时任务", "定时发送", "群发任务", "计划发送", "循环发送", "每日发送", "每周发送", "朋友圈", "图文", "视文")
         AutoRedPacketFeature.ID -> listOf(
@@ -4676,6 +4679,7 @@ internal fun FeatureSettingsPage(
         SkipGlobalMiniProgramSplashAdsFeature.ID -> SkipGlobalMiniProgramSplashAdsMiuixPage(context, provider, onBack)
         FakeLocationFeature.ID -> FakeLocationMiuixPage(context, provider, onBack)
         GameEmojiFeature.ID -> GameEmojiMiuixPage(context, provider, onBack)
+        AdvancedPinFeature.ID -> AdvancedPinMiuixPage(context, provider, onBack)
         QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
         FloatingChatFooterFeature.ID -> FloatingChatFooterMiuixPage(context, provider, onBack)
         FloatingChatTopBarFeature.ID -> FloatingChatTopBarMiuixPage(context, provider, onBack)
@@ -15850,3 +15854,43 @@ internal fun ZombieCheckMainPage(
         )
     }
 }
+
+internal fun AdvancedPinMiuixPage(
+    context: Context,
+    provider: FeatureSettingsProvider,
+    onBack: () -> Unit
+) {
+    val sp = remember { HchatStorage.preferences(context, AdvancedPinSettings.PREFS_NAME) }
+    val listState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior()
+
+    PageScaffold(
+        title = provider.title(),
+        largeTitle = provider.title(),
+        scrollBehavior = scrollBehavior,
+        bottomBar = { BottomActionBar("返回", onBack) }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+            state = listState,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 84.dp
+            )
+        ) {
+            item { SmallTitle(text = "会话列表") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        sp,
+                        AdvancedPinSettings.KEY_ENABLE,
+                        "高级置顶",
+                        "长按任意会话后选择“高级置顶”，可置顶到微信原生置顶会话之上；公众号、文件传输助手、服务号等均支持，再次选择可取消",
+                        AdvancedPinSettings.DEFAULT_ENABLE
+                    )
+                }
+            }
+        }
+    }
+}
+
