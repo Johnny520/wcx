@@ -537,6 +537,8 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             add("create_time")
             add("CreateTime")
             detectedTimeField?.let { add(it) }
+            // 8.0.81 评论项混淆为 ci5.dk6：DEX 交叉引用确认 jj6.m(秒级时间) -> dk6.i
+            add("i")
         }
         val timeOk = setNumericField(item, timeNames, fc.createTime.toLong())
         if (!timeOk) {
@@ -744,7 +746,8 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                     record!!.javaClass.getField("activity").get(record) as? Activity
                 }.getOrNull() ?: return@forEach
                 if (!activity.javaClass.name.startsWith("com.tencent.mm.plugin.sns")) return@forEach
-                if (snsId != null && updated != null && activityMatchesSnsId(activity, snsId)) {
+                val detailPage = activity.javaClass.name.contains("SnsCommentDetailUI")
+                if (snsId != null && updated != null && (activityMatchesSnsId(activity, snsId) || detailPage)) {
                     syncCachedSnsObject(activity, updated)
                     refreshRecyclerIn(activity.window?.decorView, snsId, updated)
                 } else {
@@ -803,6 +806,18 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
                 for (f in c.declaredFields) {
                     if (java.lang.reflect.Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
                     val v = runCatching { f.isAccessible = true; f.get(obj) }.getOrNull() ?: continue
+                    if (v is MutableList<*> && commentCls != null && v.firstOrNull()?.javaClass == commentCls) {
+                        // 详情页 CommentListAdapter.d 直接持有评论项列表，同步替换后 notifyDataSetChanged 即时生效
+                        val refreshed = runCatching {
+                            findField(updated.javaClass, listOf("CommentUserList"), null)?.get(updated) as? List<*>
+                        }.getOrNull()
+                        if (refreshed != null) {
+                            @Suppress("UNCHECKED_CAST")
+                            val target = v as MutableList<Any>
+                            target.clear()
+                            target.addAll(refreshed.filterNotNull())
+                        }
+                    }
                     if (v is SnsObject || v is androidx.recyclerview.widget.RecyclerView.Adapter<*> ||
                         v is android.widget.ListAdapter || v is List<*> || v is android.view.View
                     ) {
