@@ -1,6 +1,7 @@
 package h.Hchat.hooks.api.contact;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.text.TextUtils;
 
 import h.Hchat.hooks.api.runtime.WeChatDatabaseApi;
@@ -53,6 +54,15 @@ public final class WeChatAccountApi {
         return wxId;
     }
 
+    /** 每次读取账号来源，供提交前复核账号的操作使用。 */
+    public String currentWxId() {
+        String profileWxId = getSelfProfileField(FIELD_WXID).trim();
+        if (profileWxId.isEmpty()) profileWxId = getSelfUsernameByAlias(customWxId()).trim();
+        String loginWxId = getCurrentLoginWxId().trim();
+        if (profileWxId.isEmpty()) return loginWxId;
+        return loginWxId.isEmpty() || profileWxId.equals(loginWxId) ? profileWxId : "";
+    }
+
     public String selfName() {
         return getSelfProfileField(FIELD_NAME);
     }
@@ -101,23 +111,23 @@ public final class WeChatAccountApi {
                             "com.tencent.mm.sdk.platformtools.MMApplicationContext",
                             classLoader),
                     "getSharedPreferences", preferencesName, Context.MODE_MULTI_PROCESS);
-            if (sp == null && hostContext != null) {
-                sp = hostContext.getSharedPreferences(
-                        preferencesName,
-                        Context.MODE_MULTI_PROCESS);
+            if (sp instanceof SharedPreferences) {
+                return ((SharedPreferences) sp).getString(key, "");
             }
-            if (sp == null) return "";
             Object value = KavaReflector.invokeMethod(sp, "getString", key, "");
-            return value instanceof String ? (String) value : "";
+            if (value instanceof String) return (String) value;
+        } catch (Throwable ignored) {
+        }
+        if (hostContext == null) return "";
+        try {
+            return hostContext.getSharedPreferences(preferencesName, Context.MODE_MULTI_PROCESS).getString(key, "");
         } catch (Throwable ignored) {
             return "";
         }
     }
 
     private String getLoginWxIdFromPrefs() {
-        String value = getPreferenceString(
-                "notify_key_pref_no_account",
-                "login_weixin_username");
+        String value = getCurrentLoginWxId();
         if (!TextUtils.isEmpty(value)) return value.trim();
         for (String key : new String[]{
                 "login_weixin_username",
@@ -129,6 +139,11 @@ public final class WeChatAccountApi {
             if (!TextUtils.isEmpty(value)) return value.trim();
         }
         return "";
+    }
+
+    private String getCurrentLoginWxId() {
+        String value = getPreferenceString("notify_key_pref_no_account", "login_weixin_username");
+        return value != null ? value : "";
     }
 
     private String getSelfUsernameByAlias(String alias) {

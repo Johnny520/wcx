@@ -42,6 +42,18 @@ public class WeChatNetworkDispatcher {
         hookNetworkQueue(netQueueClass, Collections.emptyList());
     }
 
+    public void hookNetworkQueue(Class<?> netQueueClass, List<Class<?>> candidates, Class<?> mmKernelClass) {
+        hookNetworkQueue(netQueueClass, candidates);
+    }
+
+    public Object currentQueue() {
+        return dispatcherInstance;
+    }
+
+    public void releaseHooks() {
+        dispatcherInstance = null;
+    }
+
     public synchronized void hookNetworkQueue(Class<?> netQueueClass, List<Class<?>> candidates) {
         LinkedHashSet<Class<?>> classes = new LinkedHashSet<>();
         if (netQueueClass != null) classes.add(netQueueClass);

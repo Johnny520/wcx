@@ -3,8 +3,10 @@ package h.Hchat.utils
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
+import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.lang.reflect.Proxy
 
 /**
  * Project-local wrapper around KavaRef.
@@ -13,6 +15,9 @@ import java.lang.reflect.Modifier
  * returning standard Method/Field/Constructor objects for Xposed and DexKit APIs.
  */
 object KavaReflector {
+    internal fun newProxy(type: Class<*>, handler: InvocationHandler): Any =
+        Proxy.newProxyInstance(type.classLoader, arrayOf(type), handler)
+
     @JvmStatic
     fun loadClass(name: String?, classLoader: ClassLoader?): Class<*>? {
         if (name.isNullOrEmpty()) return null

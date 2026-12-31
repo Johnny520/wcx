@@ -284,6 +284,13 @@ import h.Hchat.hooks.items.grouplabel.QuickGroupChatLabelFeature
 import h.Hchat.hooks.items.grouplabel.QuickGroupChatLabelSettings
 import h.Hchat.hooks.items.groupnicknamecolor.GroupNicknameColorSettings
 import h.Hchat.hooks.items.groupnicknamecolor.GroupNicknameColorStore
+import h.Hchat.hooks.items.groupmanage.AutoJoinGroupProvider
+import h.Hchat.hooks.items.groupmanage.AutoJoinMode
+import h.Hchat.hooks.items.groupmanage.AutoJoinRuntime
+import h.Hchat.hooks.items.groupmanage.DeleteInvalidGroupsProvider
+import h.Hchat.hooks.items.groupmanage.GroupBatch
+import h.Hchat.hooks.items.groupmanage.GroupManagementSettings
+import h.Hchat.hooks.items.groupmanage.SaveGroupsProvider
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameReplyTemplate
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorSettings
@@ -2649,6 +2656,7 @@ internal object HchatConfigBackup {
         CustomFriendAvatarSettings.PREFS_NAME,
         MessageBlockSettings.PREFS_NAME,
         GroupLeaveMonitorSettings.PREFS_NAME,
+        GroupManagementSettings.PREFS_NAME,
         GroupRenameMonitorSettings.PREFS_NAME,
         MultiRecallSettings.PREFS_NAME,
         VoiceForwardSettings.PREFS_NAME,
@@ -2708,6 +2716,10 @@ internal object HchatConfigBackup {
             var itemCount = 0
             prefsNames.forEach { name ->
                 val entries = prefsJson.optJSONObject(name) ?: return@forEach
+                if (name == GroupManagementSettings.PREFS_NAME) {
+                    itemCount += importGroupManagement(context, entries)
+                    return@forEach
+                }
                 val editor = HchatStorage.preferences(context, name).edit().clear()
                 val keys = entries.keys()
                 while (keys.hasNext()) {
@@ -2721,6 +2733,51 @@ internal object HchatConfigBackup {
             }
             itemCount
         }.getOrDefault(0)
+    }
+
+    private fun importGroupManagement(context: Context, entries: JSONObject): Int {
+        val prefs = HchatStorage.preferences(context, GroupManagementSettings.PREFS_NAME)
+        val sinceKey = GroupManagementSettings.KEY_AUTO_JOIN_SINCE
+        val modeKey = GroupManagementSettings.KEY_AUTO_JOIN_MODE
+        val recordsKey = GroupManagementSettings.KEY_DELETE_CHAT_RECORDS
+        val inviterKeys = listOf(GroupManagementSettings.KEY_AUTO_JOIN_WHITELIST, GroupManagementSettings.KEY_AUTO_JOIN_BLACKLIST)
+        val since = entries.optJSONObject(sinceKey)?.takeIf { it.optString(KEY_TYPE) == TYPE_LONG }
+            ?.opt(KEY_VALUE) as? Number
+        if (entries.has(sinceKey) && since == null) return 0
+        val mode = entries.optJSONObject(modeKey)?.takeIf { it.optString(KEY_TYPE) == TYPE_STRING }
+            ?.optString(KEY_VALUE)
+        if (entries.has(modeKey) && AutoJoinMode.entries.none { it.name == mode }) return 0
+        val lists = mutableMapOf<String, Set<String>>()
+        for (key in inviterKeys) {
+            if (entries.has(key)) {
+                val entry = entries.optJSONObject(key)?.takeIf { it.optString(KEY_TYPE) == TYPE_STRING_SET }
+                val array = entry?.optJSONArray(KEY_VALUE) ?: return 0
+                val ids = linkedSetOf<String>()
+                for (i in 0 until array.length()) {
+                    val id = array.opt(i) as? String ?: return 0
+                    if (id.isNotBlank()) ids.add(id)
+                }
+                lists[key] = ids
+            } else if (mode != null) {
+                lists[key] = emptySet()
+            }
+        }
+        val deleteRecords = entries.optJSONObject(recordsKey)?.takeIf { it.optString(KEY_TYPE) == TYPE_BOOLEAN }
+            ?.opt(KEY_VALUE) as? Boolean
+        val count = inviterKeys.count(entries::has) + listOfNotNull(mode, since, deleteRecords).size
+        if (count == 0) return 0
+        // FastKV 每次 put 立即可见，使用同一个锁与运行时的配置快照读取互斥。
+        val committed = synchronized(prefs) {
+            val editor = prefs.edit()
+            lists.forEach { (key, ids) -> editor.putStringSet(key, ids) }
+            if (mode != null) editor.putString(modeKey, mode)
+            if (deleteRecords != null) editor.putBoolean(recordsKey, deleteRecords)
+            if (since != null) editor.putLong(sinceKey, if (since.toLong() > 0L) System.currentTimeMillis() else 0L)
+            editor.commit()
+        }
+        if (!committed) return 0
+        if (since != null) AutoJoinRuntime.onSettingChanged()
+        return count
     }
 
     private fun encodePreferenceValue(value: Any?): JSONObject? {
@@ -3118,7 +3175,10 @@ internal fun practicalFeatureGroups(
                 GroupChatLabelFeature.ID,
                 AtAllNotificationBlockFeature.ID,
                 GroupLeaveMonitorFeature.ID,
-                GroupRenameMonitorFeature.ID
+                GroupRenameMonitorFeature.ID,
+                AutoJoinGroupProvider.featureId(),
+                DeleteInvalidGroupsProvider.featureId(),
+                SaveGroupsProvider.featureId()
             )
         ),
         FeatureGroupEntry(
@@ -3793,6 +3853,9 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         ConversationGroupFeature.ID -> listOf(
             "会话分组", "聊天分组", "嵌套分组", "归拢会话", "隐藏会话", "移动会话", "分组管理"
         )
+        DeleteInvalidGroupsProvider.featureId() -> listOf("被踢的群", "群聊解散", "清理无效群", "批量删群", "删除聊天记录")
+        SaveGroupsProvider.featureId() -> listOf("群聊保存到通讯录", "未保存的群", "批量保存群聊")
+        AutoJoinGroupProvider.featureId() -> listOf("自动入群", "自动进群", "群聊邀请", "接受入群邀请", "邀请人白名单", "邀请人黑名单")
         ConversationTabsFeature.ID -> listOf(
             "标签分组", "顶栏分组", "全部会话", "未读会话", "群聊", "私聊", "公众号", "自定义标签", "标签图标"
         )
@@ -4658,6 +4721,9 @@ internal fun FeatureSettingsPage(
         )
         QuickMarkReadFeature.ID -> QuickMarkReadMiuixPage(context, provider, onBack)
         AutoReplyFeature.ID -> AutoReplyMiuixPage(context, provider, onBack)
+        DeleteInvalidGroupsProvider.featureId() -> GroupBatchPage(context, provider, GroupBatch.DELETE, onBack)
+        SaveGroupsProvider.featureId() -> GroupBatchPage(context, provider, GroupBatch.SAVE, onBack)
+        AutoJoinGroupProvider.featureId() -> AutoJoinGroupPage(context, provider, onBack)
         AutoMessageForwardFeature.ID -> AutoMessageForwardMiuixPage(context, provider, onBack)
         ConversationGroupFeature.ID -> ConversationGroupMiuixPage(context, provider, onBack)
         ConversationTabsFeature.ID -> ConversationTabsMiuixPage(context, onBack)

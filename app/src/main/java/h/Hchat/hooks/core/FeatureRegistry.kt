@@ -26,6 +26,7 @@ import h.Hchat.hooks.items.floatingshortcut.FloatingShortcutFeature
 import h.Hchat.hooks.items.forwardlimit.RemoveForwardLimitFeature
 import h.Hchat.hooks.items.gameemoji.GameEmojiFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
+import h.Hchat.hooks.items.groupmanage.GroupManagementFeature
 import h.Hchat.hooks.items.grouplabel.GroupChatLabelFeature
 import h.Hchat.hooks.items.grouplabel.QuickGroupChatLabelFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
@@ -185,6 +186,7 @@ object FeatureRegistry {
             .register(SnsAntiRecallFeature())
             .register(MomentsFakeInteractionFeature())
             .register(GroupChatLabelFeature())
+            .register(GroupManagementFeature())
             .register(GroupLeaveMonitorFeature())
             .register(GroupRenameMonitorFeature())
             .register(RemoveMomentsAdsFeature())
