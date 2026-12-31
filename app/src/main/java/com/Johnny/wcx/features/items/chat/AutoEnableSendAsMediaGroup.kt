@@ -3,6 +3,7 @@ package com.Johnny.wcx.features.items.chat
 import android.app.Activity
 import android.widget.CheckBox
 import android.widget.CompoundButton
+import dev.ujhhgtg.reflekt.utils.toClass
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.Feature
@@ -72,7 +73,7 @@ object AutoEnableSendAsMediaGroup : SwitchFeature(), IResolveDex {
     /** 找到页面唯一的「发送后合并展示」勾选框及与其联动的 boolean 字段并同时置为选中。 */
     private fun applyMergeOption(target: Any?) {
         val activity = target as? Activity ?: return
-        val fields = generateSequence(activity.javaClass) { it.superclass }
+        val fields = generateSequence<Class<*>>(activity.javaClass) { it.superclass }
             .takeWhile { it != Any::class.java }
             .flatMap { it.declaredFields.asSequence() }
             .onEach { runCatching { it.isAccessible = true } }
