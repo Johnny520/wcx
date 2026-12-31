@@ -2492,7 +2492,7 @@ internal fun HideChatAvatarMiuixPage(
                         sp,
                         HideChatAvatarSettings.KEY_HIDE_SELF,
                         "隐藏自己的头像",
-                        "在群聊和私聊中隐藏自己发送消息的头像",
+                        "隐藏自己发送消息的头像",
                         HideChatAvatarSettings.DEFAULT_HIDE_SELF
                     )
                     InsetDivider()
@@ -2500,8 +2500,28 @@ internal fun HideChatAvatarMiuixPage(
                         sp,
                         HideChatAvatarSettings.KEY_HIDE_OTHER,
                         "隐藏对方的头像",
-                        "在群聊和私聊中隐藏对方发送消息的头像",
+                        "隐藏对方发送消息的头像",
                         HideChatAvatarSettings.DEFAULT_HIDE_OTHER
+                    )
+                }
+            }
+            item { SmallTitle(text = "生效范围") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        sp,
+                        HideChatAvatarSettings.KEY_HIDE_PRIVATE,
+                        "私聊隐藏头像",
+                        "在私聊中应用上面的隐藏头像设置；关闭后私聊头像恢复显示",
+                        HideChatAvatarSettings.DEFAULT_HIDE_PRIVATE
+                    )
+                    InsetDivider()
+                    SwitchRow(
+                        sp,
+                        HideChatAvatarSettings.KEY_HIDE_GROUP,
+                        "群聊隐藏头像",
+                        "在群聊中应用上面的隐藏头像设置；关闭后群聊头像恢复显示",
+                        HideChatAvatarSettings.DEFAULT_HIDE_GROUP
                     )
                 }
             }
@@ -5106,13 +5126,12 @@ internal fun loadConversationGroupOptions(
             .filter { it.isNotBlank() }
             .toSet()
     }.getOrDefault(emptySet())
-    val officialContacts = runCatching {
+    val officialIds = runCatching {
         contactApi?.getPickerOfficialAccounts().orEmpty()
-    }.getOrDefault(emptyList())
-    val officialIds = officialContacts
-        .map { it.wxId.trim() }
-        .filter { it.isNotBlank() }
-        .toSet()
+            .map { it.wxId.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }.getOrDefault(emptySet())
     val labelsByUser = linkedMapOf<String, MutableList<String>>()
     runCatching { contactApi?.getContactLabelList().orEmpty() }
         .getOrDefault(emptyList())
@@ -5184,33 +5203,6 @@ internal fun loadConversationGroupOptions(
                 contact?.customWxId,
                 talker
             ).filter { it.isNotBlank() }.distinct()
-        )
-    }
-    // 微信将订阅号/服务号折叠进 officialaccounts 容器，最近会话查询不一定有 gh_ 明细行，
-    // 直接补全选择器返回的公众号记录，避免「公众号」筛选为空。
-    officialContacts.forEach { contact ->
-        val talker = contact.wxId.trim()
-        if (talker.isBlank() ||
-            ConversationGroupRuntime.isVirtualTalker(talker) ||
-            talker in CONVERSATION_GROUP_EXCLUDED_TALKERS ||
-            result.containsKey(talker)
-        ) return@forEach
-        result[talker] = ContactOption(
-            id = talker,
-            label = contact.pickerDisplayName(false)
-                .orEmpty()
-                .ifBlank { conversationApi.getConversationTitle(talker).ifBlank { talker } },
-            group = false,
-            avatarUrl = contact.avatarUrl.orEmpty(),
-            avatarBackupUrl = contact.avatarBackupUrl.orEmpty(),
-            labels = labelsByUser[talker].orEmpty().distinct(),
-            official = true,
-            extraSummary = ownerLabels[talker].orEmpty(),
-            searchAliases = (listOfNotNull(
-                contact.remarkName,
-                contact.nickname,
-                contact.customWxId
-            ) + talker).filter { it.isNotBlank() }.distinct()
         )
     }
     return ConversationGroupPickerData(

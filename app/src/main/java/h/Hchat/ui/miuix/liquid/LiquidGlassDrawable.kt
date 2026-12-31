@@ -190,18 +190,31 @@ internal object ChatWallpaperBlurCache {
             if (bmp == null || bmp.isRecycled) return@OnScrollChangedListener
             invalidateLiquidGlassViews(host, 0)
         }
-        chattingContent.viewTreeObserver.addOnScrollChangedListener(listener)
+        val vto = chattingContent.viewTreeObserver
+        val vtoRef = WeakReference(vto)
+        if (vto.isAlive) vto.addOnScrollChangedListener(listener)
         chattingContent.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
                 runCatching {
-                    val vto = v.viewTreeObserver
-                    if (vto.isAlive) vto.removeOnScrollChangedListener(listener)
+                    vtoRef.get()?.takeIf { it.isAlive }?.removeOnScrollChangedListener(listener)
+                    val cur = v.viewTreeObserver
+                    if (cur.isAlive) cur.removeOnScrollChangedListener(listener)
                 }
                 v.removeOnAttachStateChangeListener(this)
-                entries[chattingContent]?.scrollListenerAttached = false
+                val removed = entries.remove(v as? ViewGroup)
+                removed?.bitmap = null
+                removed?.scrollListenerAttached = false
             }
         })
+    }
+
+    fun clear() {
+        entries.values.forEach {
+            it.bitmap = null
+            it.scrollListenerAttached = false
+        }
+        entries.clear()
     }
 
     private fun invalidateLiquidGlassViews(view: View, depth: Int) {
@@ -448,13 +461,25 @@ internal class LiquidGlassDrawable(
     }
 
     private var cachedChattingContentRef: WeakReference<ViewGroup>? = null
-    private var cachedBackdropBitmap: Bitmap? = null
+    private var cachedBackdropBitmapRef: WeakReference<Bitmap>? = null
     private var cachedBitmapShader: BitmapShader? = null
-    private var runtimeShader: Any? = null
     private var lastW = -1
     private var lastH = -1
 
     private val tmpOffset = FloatArray(2)
+
+    fun matches(otherStyle: LiquidGlassDrawableStyle, otherDensity: Float): Boolean {
+        return staticBackdrop == null && style == otherStyle && density == otherDensity
+    }
+
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        if (!visible && staticBackdrop == null) {
+            cachedBackdropBitmapRef = null
+            cachedBitmapShader = null
+            backdropPaint.shader = null
+        }
+        return super.setVisible(visible, restart)
+    }
 
     override fun getPadding(padding: Rect): Boolean {
         val cp = contentPadding ?: return false
@@ -554,6 +579,8 @@ internal class LiquidGlassDrawable(
                 isDark = style.isDark
             )
             if (resolvedBmp == null || resolvedBmp.isRecycled || content.width <= 0 || content.height <= 0) {
+                cachedBackdropBitmapRef = null
+                cachedBitmapShader = null
                 return
             }
             if (!computeOffsetInAncestor(host, content, tmpOffset)) return
@@ -564,11 +591,11 @@ internal class LiquidGlassDrawable(
             scaleY = content.height.toFloat() / bmp.height.toFloat()
         }
 
-        val bitmapShader = if (cachedBackdropBitmap === bmp && cachedBitmapShader != null) {
+        val bitmapShader = if (cachedBackdropBitmapRef?.get() === bmp && cachedBitmapShader != null) {
             cachedBitmapShader!!
         } else {
             BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also {
-                cachedBackdropBitmap = bmp
+                cachedBackdropBitmapRef = WeakReference(bmp)
                 cachedBitmapShader = it
             }
         }
@@ -582,6 +609,7 @@ internal class LiquidGlassDrawable(
         } else {
             backdropPaint.shader = bitmapShader
             canvas.drawPath(clipPath, backdropPaint)
+            backdropPaint.shader = null
         }
     }
 
@@ -595,16 +623,14 @@ internal class LiquidGlassDrawable(
         if (!canvas.isHardwareAccelerated) {
             backdropPaint.shader = bitmapShader
             canvas.drawPath(clipPath, backdropPaint)
+            backdropPaint.shader = null
             return
         }
-        val shader = (runtimeShader as? RuntimeShader) ?: run {
-            try {
-                RuntimeShader(LIQUID_GLASS_REFRACTION_AGSL).also { runtimeShader = it }
-            } catch (_: Throwable) {
-                backdropPaint.shader = bitmapShader
-                canvas.drawPath(clipPath, backdropPaint)
-                return
-            }
+        val shader = obtainSharedRuntimeShader() ?: run {
+            backdropPaint.shader = bitmapShader
+            canvas.drawPath(clipPath, backdropPaint)
+            backdropPaint.shader = null
+            return
         }
         val minDim = min(w, h).toFloat()
         val maxR = minDim * 0.5f
@@ -626,6 +652,8 @@ internal class LiquidGlassDrawable(
         } catch (_: IllegalArgumentException) {
             backdropPaint.shader = bitmapShader
             canvas.drawPath(clipPath, backdropPaint)
+        } finally {
+            backdropPaint.shader = null
         }
     }
 
@@ -855,6 +883,22 @@ internal class LiquidGlassDrawable(
         private val VIBRANCY_COLOR_FILTER = ColorMatrixColorFilter(
             ColorMatrix().apply { setSaturation(1.22f) }
         )
+        private val sharedRuntimeShader = ThreadLocal<Any?>()
+
+        @RequiresApi(33)
+        private fun obtainSharedRuntimeShader(): RuntimeShader? {
+            val existing = sharedRuntimeShader.get() as? RuntimeShader
+            if (existing != null) return existing
+            return try {
+                RuntimeShader(LIQUID_GLASS_REFRACTION_AGSL).also { sharedRuntimeShader.set(it) }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        fun clearSharedShader() {
+            sharedRuntimeShader.remove()
+        }
 
         // Lightweight rounded-rect edge lensing shader inspired by Apple/Miuix Liquid Glass.
         private const val LIQUID_GLASS_REFRACTION_AGSL = """

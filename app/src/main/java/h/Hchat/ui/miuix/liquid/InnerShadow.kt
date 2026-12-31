@@ -98,10 +98,16 @@ private class InnerShadowNode(
     override fun ContentDrawScope.draw() {
         drawContent()
 
-        val shadow = shadow() ?: return
-        val layer = shadowLayer ?: return
+        val shadow = shadow()
+        val radius = shadow?.radius?.toPx() ?: 0f
+        if (shadow == null || shadow.alpha <= 0.001f || radius <= 0f) {
+            releaseLayer()
+            return
+        }
+        val layer = shadowLayer ?: requireGraphicsContext().createGraphicsLayer().apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }.also { shadowLayer = it }
 
-        val radius = shadow.radius.toPx()
         val offsetX = shadow.offset.x.toPx()
         val offsetY = shadow.offset.y.toPx()
 
@@ -117,7 +123,7 @@ private class InnerShadowNode(
         layer.alpha = shadow.alpha
         layer.blendMode = shadow.blendMode
         if (prevRadius != radius) {
-            layer.renderEffect = if (radius > 0f) BlurEffect(radius, radius, TileMode.Decal) else null
+            layer.renderEffect = BlurEffect(radius, radius, TileMode.Decal)
             prevRadius = radius
         }
 
@@ -141,16 +147,15 @@ private class InnerShadowNode(
         }
     }
 
-    override fun onAttach() {
-        shadowLayer = requireGraphicsContext().createGraphicsLayer().apply {
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
+    override fun onDetach() {
+        releaseLayer()
     }
 
-    override fun onDetach() {
+    private fun releaseLayer() {
         shadowLayer?.let { layer ->
             requireGraphicsContext().releaseGraphicsLayer(layer)
             shadowLayer = null
+            prevRadius = Float.NaN
         }
     }
 }
