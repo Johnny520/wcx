@@ -46,6 +46,7 @@ internal class VoiceStudioSession(
 
     private var stopSignal: CompletableDeferred<Unit>? = null
     @Volatile private var online: BiliTextVoiceClient? = null
+    @Volatile private var onlineSynthesis: OnlineVoiceSynthesisClient? = null
     @Volatile private var tts: AndroidTtsFileSynthesizer? = null
     private var job: Job? = null
     private val closed = AtomicBoolean(false)
@@ -70,6 +71,16 @@ internal class VoiceStudioSession(
                         output
                     )
                 }
+            }
+        }
+    }
+
+    fun synthesizeOnline(text: String, voiceId: String, apiKey: String, options: OnlineTtsOptions) {
+        produce("正在合成", ".mp3", text.take(24), text) { output ->
+            runInterruptible {
+                val client = onlineSynthesis ?: OnlineVoiceSynthesisClient().also { onlineSynthesis = it }
+                ensureActive()
+                client.synthesize(text, voiceId, apiKey, options, output)
             }
         }
     }
@@ -206,6 +217,7 @@ internal class VoiceStudioSession(
         trimCancelled.set(true)
         job?.cancel()
         online?.cancelAll()
+        onlineSynthesis?.cancelAll()
         tts?.cancelAll()
         reset()
         trimSource?.file?.delete()
