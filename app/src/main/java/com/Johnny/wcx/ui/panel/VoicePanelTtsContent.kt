@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -143,17 +142,29 @@ private fun TtsModeSelector(
     mode: TtsMode,
     onModeChange: (TtsMode) -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM) { onModeChange(TtsMode.SYSTEM) } }
-        item { TtsModeOption("Edge TTS", mode == TtsMode.EDGE) { onModeChange(TtsMode.EDGE) } }
-        item { TtsModeOption("克隆语音", mode == TtsMode.CLONE) { onModeChange(TtsMode.CLONE) } }
-        item { TtsModeOption("文本转语音", mode == TtsMode.ONLINE) { onModeChange(TtsMode.ONLINE) } }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM, Modifier.weight(1f)) { onModeChange(TtsMode.SYSTEM) }
+            TtsModeOption("Edge TTS", mode == TtsMode.EDGE, Modifier.weight(1f)) { onModeChange(TtsMode.EDGE) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TtsModeOption("克隆语音", mode == TtsMode.CLONE, Modifier.weight(1f)) { onModeChange(TtsMode.CLONE) }
+            TtsModeOption("悟声", mode == TtsMode.ONLINE, Modifier.weight(1f)) { onModeChange(TtsMode.ONLINE) }
+        }
     }
 }
 
 @Composable
-private fun TtsModeOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(onClick = onClick)) {
+private fun TtsModeOption(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
         RadioButton(selected, onClick)
         Text(label)
     }
