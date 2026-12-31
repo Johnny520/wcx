@@ -60,7 +60,7 @@ internal fun VoiceStudioEmbedded(onBack: () -> Unit) {
         }
         return
     }
-    VoiceStudioBody(activity = activity, initialMode = VoiceStudioMode.TTS, onBack = onBack)
+    VoiceStudioBody(activity = activity, initialMode = VoiceStudioMode.ONLINE_TTS, onBack = onBack)
 }
 
 @Composable
@@ -106,7 +106,7 @@ private fun VoiceStudioBody(
                             if (ok) "已发送语音" else "语音发送失败",
                             Toast.LENGTH_SHORT,
                         ).show()
-                        if (ok) dialogScope.dismiss()
+                        if (ok) onBack()
                     }
                 }
             },

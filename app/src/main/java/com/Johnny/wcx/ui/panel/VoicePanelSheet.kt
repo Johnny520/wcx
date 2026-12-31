@@ -682,6 +682,7 @@ private fun VoicePanelContent(
                         TtsMode.SYSTEM -> actions.convertSystem(ttsText)
                         TtsMode.EDGE -> actions.convertEdge(ttsText, selectedEdgeVoice)
                         TtsMode.CLONE -> actions.convertClone(ttsText, selectedClone!!)
+                        TtsMode.ONLINE -> Result.failure(IllegalStateException("文本转语音引擎请直接生成语音"))
                     }
                     progressMessage = null
                     result.onSuccess { preview ->
@@ -690,6 +691,7 @@ private fun VoicePanelContent(
                             TtsMode.SYSTEM -> "系统 TTS"
                             TtsMode.EDGE -> "Edge TTS"
                             TtsMode.CLONE -> selectedClone?.name ?: "克隆语音"
+                            TtsMode.ONLINE -> "文本转语音"
                         }
                     }.onFailure { operationMessage = it.message ?: "语音转换失败" }
                 }
