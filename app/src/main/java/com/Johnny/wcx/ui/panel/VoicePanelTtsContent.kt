@@ -32,7 +32,7 @@ import com.composables.icons.materialsymbols.outlined.Send
 import com.Johnny.wcx.features.items.chat.EDGE_TTS_VOICES
 import com.Johnny.wcx.features.items.chat.panel.CloneVoice
 
-internal enum class TtsMode { SYSTEM, EDGE, CLONE }
+internal enum class TtsMode { SYSTEM, EDGE, CLONE, ONLINE }
 
 @Composable
 internal fun TtsContent(
@@ -49,19 +49,21 @@ internal fun TtsContent(
     onPreviewConverted: () -> Unit,
     onSendConverted: () -> Unit,
     onSynthesize: () -> Unit,
+    studioContent: @Composable () -> Unit,
 ) {
+    if (mode == TtsMode.ONLINE) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TtsModeSelector(mode = mode, onModeChange = onModeChange)
+            studioContent()
+        }
+        return
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM) { onModeChange(TtsMode.SYSTEM) } }
-                item { TtsModeOption("Edge TTS", mode == TtsMode.EDGE) { onModeChange(TtsMode.EDGE) } }
-                item { TtsModeOption("克隆语音", mode == TtsMode.CLONE) { onModeChange(TtsMode.CLONE) } }
-            }
-        }
+        item { TtsModeSelector(mode = mode, onModeChange = onModeChange) }
         item {
             OutlinedTextField(
                 value = text,
@@ -133,6 +135,19 @@ internal fun TtsContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TtsModeSelector(
+    mode: TtsMode,
+    onModeChange: (TtsMode) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM) { onModeChange(TtsMode.SYSTEM) } }
+        item { TtsModeOption("Edge TTS", mode == TtsMode.EDGE) { onModeChange(TtsMode.EDGE) } }
+        item { TtsModeOption("克隆语音", mode == TtsMode.CLONE) { onModeChange(TtsMode.CLONE) } }
+        item { TtsModeOption("在线合成", mode == TtsMode.ONLINE) { onModeChange(TtsMode.ONLINE) } }
     }
 }
 

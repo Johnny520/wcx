@@ -99,6 +99,7 @@ import kotlinx.coroutines.withContext
 import kotlin.io.path.extension
 import kotlin.io.path.fileSize
 import kotlin.time.Duration.Companion.milliseconds
+import h.Hchat.ui.miuix.VoiceStudioEmbedded
 
 data class VoicePanelActions(
     val reloadLocal: suspend () -> List<VoicePack> = { emptyList() },
@@ -1016,13 +1017,7 @@ private fun VoicePanelContent(
             )
         }
 
-        VoiceDestination.TTS -> buildList {
-            if (actions.onOpenStudio != null) {
-                add(PanelAction(MaterialSymbols.Outlined.Mic, "语音工作台") {
-                    actions.onOpenStudio?.invoke()
-                })
-            }
-        }
+        VoiceDestination.TTS -> emptyList()
         VoiceDestination.SEARCH -> emptyList()
         VoiceDestination.ONLINE -> buildList {
             add(PanelAction(MaterialSymbols.Outlined.Arrow_back, "返回", providerParent != null) {
@@ -1307,6 +1302,9 @@ private fun VoicePanelContent(
                             }
                         },
                         onSendConverted = ::sendConvertedTts,
+                        studioContent = {
+                            VoiceStudioEmbedded(onBack = { ttsMode = TtsMode.SYSTEM })
+                        },
                         onSynthesize = {
                             val count = ttsText.codePointCount(0, ttsText.length)
                             if (ttsText.isBlank()) operationMessage = "转换文字不能为空"
@@ -1319,6 +1317,7 @@ private fun VoicePanelContent(
                                         TtsMode.EDGE -> actions.synthesizeEdge(ttsText, selectedEdgeVoice)
                                         TtsMode.CLONE -> selectedClone?.let { actions.synthesizeClone(ttsText, it) }
                                             ?: Result.failure(IllegalStateException("请先选择音色"))
+                                        TtsMode.ONLINE -> Result.success(Unit)
                                     }
                                     progressMessage = null
                                     showToastSuspend(context, result.exceptionOrNull()?.message ?: "语音发送成功")
