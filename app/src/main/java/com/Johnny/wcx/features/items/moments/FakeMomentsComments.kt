@@ -759,7 +759,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         var c: Class<*>? = activity.javaClass
         while (c != null && c != Any::class.java) {
             for (f in c.declaredFields) {
-                if (Modifier.isStatic(f.modifiers)) continue
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
                 val v = runCatching { f.isAccessible = true; f.get(activity) }.getOrNull() ?: continue
                 val matched = when (v) {
                     is Number -> v.toLong() == snsId
@@ -800,7 +800,7 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             var c: Class<*>? = obj.javaClass
             while (c != null && c != Any::class.java) {
                 for (f in c.declaredFields) {
-                    if (Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers) || f.type.isPrimitive) continue
                     val v = runCatching { f.isAccessible = true; f.get(obj) }.getOrNull() ?: continue
                     if (v is SnsObject || v is androidx.recyclerview.widget.RecyclerView.Adapter<*> ||
                         v is android.widget.ListAdapter || v is List<*> || v is android.view.View
