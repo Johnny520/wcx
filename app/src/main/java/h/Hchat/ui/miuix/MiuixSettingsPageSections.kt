@@ -1732,33 +1732,16 @@ internal fun GameEmojiMiuixPage(
     provider: FeatureSettingsProvider,
     onBack: () -> Unit
 ) {
-    val sp = remember { HchatStorage.preferences(context, GameEmojiSettings.PREFS_NAME) }
-    var fixedResult by remember {
-        mutableStateOf(
-            sp.getBoolean(
-                GameEmojiSettings.KEY_FIXED_RESULT,
-                GameEmojiSettings.DEFAULT_FIXED_RESULT
-            )
-        )
-    }
-    var pickBeforeSend by remember {
-        mutableStateOf(
-            sp.getBoolean(
-                GameEmojiSettings.KEY_PICK_BEFORE_SEND,
-                GameEmojiSettings.DEFAULT_PICK_BEFORE_SEND
-            )
-        )
-    }
-    var diceResult by remember {
-        mutableStateOf(
-            sp.getInt(GameEmojiSettings.KEY_DICE_RESULT, GameEmojiSettings.DEFAULT_DICE_RESULT)
-                .coerceIn(1, 6)
-        )
-    }
-    var rpsResult by remember {
-        mutableStateOf(
-            sp.getInt(GameEmojiSettings.KEY_RPS_RESULT, GameEmojiSettings.DEFAULT_RPS_RESULT)
-                .coerceIn(GameEmojiSettings.RPS_SCISSORS, GameEmojiSettings.RPS_PAPER)
+    val sp = remember(context) { HchatStorage.preferences(context, GameEmojiSettings.PREFS_NAME) }
+    var mode by remember(context) { mutableStateOf(GameEmojiSettings.mode(context)) }
+    var diceResult by remember(context) { mutableStateOf(GameEmojiSettings.diceResult(context)) }
+    var rpsResult by remember(context) { mutableStateOf(GameEmojiSettings.rpsResult(context)) }
+    val modes = remember {
+        listOf(
+            OptionItem("关闭", GameEmojiSettings.MODE_OFF, "使用微信默认的随机结果"),
+            OptionItem("使用固定结果", GameEmojiSettings.MODE_FIXED, "点按发送下方设置的结果"),
+            OptionItem("点按选择", GameEmojiSettings.MODE_TAP, "点按骰子或猜拳，选择本次结果"),
+            OptionItem("长按选择", GameEmojiSettings.MODE_LONG_PRESS, "点按随机发送，长按选择本次结果")
         )
     }
     val listState = rememberLazyListState()
@@ -1778,45 +1761,21 @@ internal fun GameEmojiMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "发送方式") }
             item {
                 SettingsCard {
-                    SwitchRow(
-                        checked = fixedResult,
-                        title = "使用固定结果",
-                        summary = "直接发送下方设置的骰子点数或猜拳结果",
-                        onCheckedChange = { checked ->
-                            fixedResult = checked
-                            if (checked) pickBeforeSend = false
-                            sp.edit()
-                                .putBoolean(GameEmojiSettings.KEY_FIXED_RESULT, checked)
-                                .putBoolean(
-                                    GameEmojiSettings.KEY_PICK_BEFORE_SEND,
-                                    if (checked) false else pickBeforeSend
-                                )
-                                .apply()
-                        }
-                    )
-                    InsetDivider()
-                    SwitchRow(
-                        checked = pickBeforeSend,
-                        title = "发送时选择",
-                        summary = "每次发送骰子或猜拳前弹出结果选择",
-                        onCheckedChange = { checked ->
-                            pickBeforeSend = checked
-                            if (checked) fixedResult = false
-                            sp.edit()
-                                .putBoolean(GameEmojiSettings.KEY_PICK_BEFORE_SEND, checked)
-                                .putBoolean(
-                                    GameEmojiSettings.KEY_FIXED_RESULT,
-                                    if (checked) false else fixedResult
-                                )
-                                .apply()
+                    PopupOptionRow(
+                        title = "发送方式",
+                        summary = modes.first { it.value == mode }.summary,
+                        options = modes,
+                        currentValue = mode,
+                        onValueChanged = { value ->
+                            mode = value
+                            sp.edit().putInt(GameEmojiSettings.KEY_MODE, value).apply()
                         }
                     )
                 }
             }
-            if (fixedResult) {
+            if (mode == GameEmojiSettings.MODE_FIXED) {
                 item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "固定结果") }
                 item {
                     SettingsCard {

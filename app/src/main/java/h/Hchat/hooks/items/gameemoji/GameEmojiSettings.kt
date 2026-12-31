@@ -6,6 +6,7 @@ import h.Hchat.preferences.HchatStorage
 object GameEmojiSettings {
     const val PREFS_NAME = "Hchat_game_emoji_config"
 
+    const val KEY_MODE = "game_emoji_mode"
     const val KEY_FIXED_RESULT = "game_emoji_fixed_result"
     const val KEY_PICK_BEFORE_SEND = "game_emoji_pick_before_send"
     const val KEY_DICE_RESULT = "game_emoji_dice_result"
@@ -16,15 +17,34 @@ object GameEmojiSettings {
     const val DEFAULT_DICE_RESULT = 1
     const val DEFAULT_RPS_RESULT = 1
 
+    const val MODE_OFF = 0
+    const val MODE_FIXED = 1
+    const val MODE_TAP = 2
+    const val MODE_LONG_PRESS = 3
+
     const val RPS_SCISSORS = 1
     const val RPS_ROCK = 2
     const val RPS_PAPER = 3
 
-    fun fixedResultEnabled(context: Context): Boolean = preferences(context)
-        .getBoolean(KEY_FIXED_RESULT, DEFAULT_FIXED_RESULT)
+    fun mode(context: Context): Int {
+        val prefs = preferences(context)
+        val mode = prefs.getInt(KEY_MODE, -1)
+        if (mode in MODE_OFF..MODE_LONG_PRESS) return mode
+        if (mode != -1) return MODE_OFF
 
-    fun pickBeforeSendEnabled(context: Context): Boolean = preferences(context)
-        .getBoolean(KEY_PICK_BEFORE_SEND, DEFAULT_PICK_BEFORE_SEND)
+        // 兼容旧版两个开关同时开启时优先弹出选择框的行为。
+        return when {
+            prefs.getBoolean(KEY_PICK_BEFORE_SEND, DEFAULT_PICK_BEFORE_SEND) -> MODE_TAP
+            prefs.getBoolean(KEY_FIXED_RESULT, DEFAULT_FIXED_RESULT) -> MODE_FIXED
+            else -> MODE_OFF
+        }
+    }
+
+    fun fixedResultEnabled(context: Context): Boolean = mode(context) == MODE_FIXED
+
+    fun pickBeforeSendEnabled(context: Context): Boolean = mode(context) == MODE_TAP
+
+    fun longPressEnabled(context: Context): Boolean = mode(context) == MODE_LONG_PRESS
 
     fun diceResult(context: Context): Int = preferences(context)
         .getInt(KEY_DICE_RESULT, DEFAULT_DICE_RESULT)
