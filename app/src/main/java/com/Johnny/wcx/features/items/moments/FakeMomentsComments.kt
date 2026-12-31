@@ -77,6 +77,8 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     private val USERNAME_FIELDS = listOf("username", "userName", "user_name", "d")
     private val CONTENT_FIELDS = listOf("content", "Content", "h")
     private var realSampleLogged = false
+    @Volatile private var detectedTimeField: String? = null
+    private const val MIN_REASONABLE_TIME = 946684800L // 2000-01-01 UTC，秒
 
     /** 一条伪评论配置。 */
     private data class FakeComment(
@@ -105,6 +107,8 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         if (commentCls == null) {
             WeLogger.w(TAG, "当前微信版本未找到朋友圈评论项类，伪评论功能暂不可用（不影响其它功能）")
         }
+        realSampleLogged = false
+        detectedTimeField = null
         loadConfigs()
         WeMomentsContextMenuApi.addProvider(this)
         WeDatabaseListenerApi.addListener(this)
@@ -412,7 +416,12 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
         saveConfigs()
 
         val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
-            injectComments(obj, list)
+            val publishTime = runCatching { obj.createTime.toLong() }.getOrDefault(0L)
+            val nowSec = System.currentTimeMillis() / 1000L
+            val refreshed = list.map { it.copy(createTime = randomCommentTime(publishTime, nowSec)) }
+            configs[snsId] = refreshed
+            saveConfigs()
+            injectComments(obj, refreshed)
         }
         refreshMomentsLists()
         val added = list.size - before
@@ -463,7 +472,14 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
 
         val snsObj = SnsObject()
         method.invoke(snsObj, buf)
-        injectComments(snsObj, list)
+        val publishTime = runCatching { snsObj.createTime.toLong() }.getOrDefault(0L)
+        val nowSec = System.currentTimeMillis() / 1000L
+        val refreshed = list.map { fc ->
+            if (publishTime > 0 && fc.createTime in publishTime..nowSec) fc
+            else fc.copy(createTime = randomCommentTime(publishTime, nowSec))
+        }
+        configs[snsId] = refreshed
+        injectComments(snsObj, refreshed)
         values.put("attrBuf", snsObj.toByteArray())
         WeLogger.d(TAG, "写库前补回 ${list.size} 条伪评论 snsId=$snsId")
     }
@@ -512,9 +528,18 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             WeLogger.w(TAG, "评论项字段结构已变更，跳过写入伪评论以避免写入空对象")
             return null
         }
+        val timeNames = buildList {
+            add("createTime")
+            add("create_time")
+            add("CreateTime")
+            detectedTimeField?.let { add(it) }
+        }
+        val timeOk = setNumericField(item, timeNames, fc.createTime.toLong())
+        if (!timeOk) {
+            WeLogger.w(TAG, "评论项时间字段未识别[${item.javaClass.name}]，伪评论时间将显示 1970；请在该条朋友圈真实评论一次后重试")
+        }
         if (commentCls?.name != OBSCURED_COMMENT_CLASS) {
             setStringField(item, listOf("nickname", "nickName"), fc.name)
-            setLongField(item, listOf("createTime", "create_time", "CreateTime"), fc.createTime.toLong())
             setIntField(item, listOf("commentId", "comment_id"), (System.nanoTime() and 0x7FFFFFFF).toInt())
         }
         return item
@@ -542,6 +567,30 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
             }.getOrDefault("${f.name}=?")
         }
         WeLogger.i(TAG, "真实评论项字段样本[${first.javaClass.name}]: $sample")
+        val nowSec = System.currentTimeMillis() / 1000L
+        val timeField = first.javaClass.declaredFields.firstOrNull { f ->
+            if (f.type != Int::class.javaPrimitiveType && f.type != Long::class.javaPrimitiveType) return@firstOrNull false
+            runCatching {
+                f.isAccessible = true
+                val v = when (f.type) {
+                    Int::class.javaPrimitiveType -> f.getInt(first).toLong()
+                    else -> f.getLong(first)
+                }
+                v in MIN_REASONABLE_TIME..(nowSec + 86400L)
+            }.getOrDefault(false)
+        }
+        if (timeField != null) {
+            detectedTimeField = timeField.name
+            WeLogger.i(TAG, "真实评论时间字段[${first.javaClass.name}]: ${timeField.name}(${timeField.type.simpleName})")
+        }
+    }
+
+    /** 伪评论时间随机落在 [朋友圈发布时间, 当前真实时间] 闭区间内（秒级）。 */
+    private fun randomCommentTime(publishTime: Long, nowSec: Long): Int {
+        val safeNow = nowSec.coerceAtLeast(MIN_REASONABLE_TIME)
+        val start = publishTime.takeIf { it in MIN_REASONABLE_TIME..safeNow } ?: safeNow
+        if (start >= safeNow) return safeNow.toInt()
+        return (start + kotlin.random.Random.nextLong(0, safeNow - start + 1)).toInt()
     }
 
     // ── 反射工具 ───────────────────────────────────────────────
@@ -564,6 +613,19 @@ object FakeMomentsComments : SwitchFeature(), WeMomentsContextMenuApi.IMenuItems
     private fun setIntField(target: Any, names: List<String>, value: Int) {
         val f = findField(target.javaClass, names, Int::class.javaPrimitiveType) ?: return
         runCatching { f.setInt(target, value) }
+    }
+
+    private fun setNumericField(target: Any, names: List<String>, value: Long): Boolean {
+        val f = findField(target.javaClass, names, null) ?: return false
+        return runCatching {
+            when (f.type) {
+                Int::class.javaPrimitiveType -> f.setInt(target, value.toInt())
+                Long::class.javaPrimitiveType -> f.setLong(target, value)
+                Short::class.javaPrimitiveType -> f.setShort(target, value.toShort())
+                else -> return false
+            }
+            true
+        }.getOrDefault(false)
     }
 
     private fun findField(clazz: Class<*>, names: List<String>, type: Class<*>?): Field? {
