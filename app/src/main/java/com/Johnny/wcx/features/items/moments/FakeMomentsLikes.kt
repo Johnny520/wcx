@@ -218,7 +218,7 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                 }
             }
             list.addAll(fake)
-            obj.LikeUserList = list
+            obj.LikeUserList = LinkedList(list)
             obj.LikeUserListCount = list.size
             obj.LikeCount = list.size
             obj.LikeFlag = if (list.isEmpty()) 0 else 1
