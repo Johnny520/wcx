@@ -53,6 +53,7 @@ public abstract class XC_MethodHook {
          * 因此必须区分「回调没有设置 result」与「回调显式设置了 result = null」。
          */
         private static final Object UNSET = new Object();
+        private static final Throwable THROWABLE_UNSET = new Throwable("unset");
 
         public Member method;
         public Object thisObject;
@@ -71,9 +72,9 @@ public abstract class XC_MethodHook {
             this.args = delegate.getArgs();
             if (isBefore) {
                 this.result = UNSET;
-                this.throwable = UNSET;
+                this.throwable = THROWABLE_UNSET;
                 this.initialResult = UNSET;
-                this.initialThrowable = UNSET;
+                this.initialThrowable = THROWABLE_UNSET;
             } else {
                 this.result = delegate.getResult();
                 this.throwable = delegate.getThrowable();
@@ -85,7 +86,7 @@ public abstract class XC_MethodHook {
         void syncToDelegate(boolean isBefore) {
             if (isBefore) {
                 if (result != UNSET) delegate.setResult(result);
-                if (throwable != UNSET) delegate.setThrowable(throwable);
+                if (throwable != THROWABLE_UNSET) delegate.setThrowable(throwable);
             } else {
                 if (result != initialResult) delegate.setResult(result);
                 if (throwable != initialThrowable) delegate.setThrowable(throwable);
@@ -101,7 +102,7 @@ public abstract class XC_MethodHook {
         }
 
         public Throwable getThrowable() {
-            return throwable == UNSET ? null : throwable;
+            return throwable == THROWABLE_UNSET ? null : throwable;
         }
 
         public void setThrowable(Throwable error) {
@@ -109,7 +110,7 @@ public abstract class XC_MethodHook {
         }
 
         public boolean hasThrowable() {
-            return throwable != UNSET && throwable != null;
+            return throwable != THROWABLE_UNSET && throwable != null;
         }
 
         @SuppressWarnings("unchecked")
