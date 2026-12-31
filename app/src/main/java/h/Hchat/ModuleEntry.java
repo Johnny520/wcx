@@ -31,15 +31,16 @@ import h.Hchat.ui.UIRegistry;
 import h.Hchat.utils.HLog;
 
 import org.luckypray.dexkit.DexKitBridge;
+import org.luckypray.dexkit.DexKitCacheBridge;
+import h.Hchat.dexkit.DexKitQueryBridge;
 
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.Johnny.wcx.loader.compat.XC_MethodHook;
+import com.Johnny.wcx.loader.compat.XposedHelpers;
+import com.Johnny.wcx.loader.compat.XC_LoadPackage;
 
 /**
  * 模块入口。
@@ -52,11 +53,12 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *
  * 进程过滤：普通功能只在微信主进程加载；:appbrand* 使用独立的轻量运行时。
  */
-public class ModuleEntry implements IXposedHookLoadPackage {
+public class ModuleEntry {
     private static final String TAG = "[Hchat:Entry]";
     private static final String WECHAT_PKG = "com.tencent.mm";
     private static final Object DEXKIT_CREATE_LOCK = new Object();
-    private static final Map<String, DexKitBridge> DEXKIT_BRIDGES = new ConcurrentHashMap<>();
+    private static final Map<String, DexKitQueryBridge> DEXKIT_BRIDGES = new ConcurrentHashMap<>();
+    private static final Map<String, DexKitBridge> CONTEXT_BRIDGES = new ConcurrentHashMap<>();
 
     // 全局基础设施实例（模块生命周期内单例）
     private final EventBus eventBus = EventBus.get();
@@ -64,8 +66,6 @@ public class ModuleEntry implements IXposedHookLoadPackage {
 
     private FeatureManager featureManager;
     private FeatureContext featureContext;
-
-    @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         // 1. 包名过滤
         if (!isWeChatPackage(lpparam.packageName)) return;
@@ -282,7 +282,7 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                         }
                         NativeLibraryLoader nativeLibraryLoader = new NativeLibraryLoader();
                         nativeLibraryLoader.loadDexKit(context, ModuleEntry.this.getClass().getClassLoader());
-                        DexKitBridge dexKit = createDexKitBridge(hostClassLoader, lpparam.appInfo.sourceDir);
+                        DexKitQueryBridge dexKit = createDexKitBridge(hostClassLoader, lpparam.appInfo.sourceDir);
                         DisableHotUpdateFeature.install(context, hostClassLoader, dexKit);
                     } catch (Throwable e) {
                         HLog.e(TAG + " 热更新后置安装失败: " + e.getMessage(), e);
@@ -377,13 +377,13 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                     if (!DisableHotUpdateFeature.isEnabled(context)) return;
                     NativeLibraryLoader nativeLibraryLoader = new NativeLibraryLoader();
                     nativeLibraryLoader.loadDexKit(context, ModuleEntry.this.getClass().getClassLoader());
-                    DexKitBridge dexKit = createDexKitBridge(lpparam.classLoader, lpparam.appInfo.sourceDir);
+                    DexKitQueryBridge dexKit = createDexKitBridge(lpparam.classLoader, lpparam.appInfo.sourceDir);
                     WeChatTabletFeature.install(context, lpparam.classLoader, dexKit);
                     return;
                 }
                 NativeLibraryLoader nativeLibraryLoader = new NativeLibraryLoader();
                 nativeLibraryLoader.loadDexKit(context, ModuleEntry.this.getClass().getClassLoader());
-                DexKitBridge dexKit = createDexKitBridge(hostClassLoader, lpparam.appInfo.sourceDir);
+                DexKitQueryBridge dexKit = createDexKitBridge(hostClassLoader, lpparam.appInfo.sourceDir);
                 WeChatTabletFeature.install(context, hostClassLoader, dexKit);
             });
         } catch (SecurityException e) {
@@ -418,7 +418,7 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                 // 3. 初始化 DexKit。优先使用 Tinker 之后的运行时 ClassLoader。
                 String apkPath = lpparam.appInfo.sourceDir;
                 ClassLoader hostClassLoader = resolveHostClassLoader(hostContext, lpparam);
-                DexKitBridge dexKit = createDexKitBridge(hostClassLoader, apkPath);
+                DexKitQueryBridge dexKit = createDexKitBridge(hostClassLoader, apkPath);
                 DexFinder finder = new DexFinder(dexKit, hostClassLoader, hostContext);
                 WeChatImageApi.installMarsCdnManagerHook(
                         finder.marsCdnManagerClass,
@@ -430,12 +430,17 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                 // Agent 已移除：本地逆向工具不再安装
 
                 // 5. 创建统一上下文
+                // FeatureContext 仍使用标准桥，供各 Feature 安装期一次性查询；
+                // DexFinder / DexBridgeHolder 侧的高频查询走上面的空闲回收托管。
+                String bridgeKey = apkPath != null ? apkPath : "";
+                DexKitBridge contextBridge = CONTEXT_BRIDGES.computeIfAbsent(
+                        bridgeKey, key -> DexKitBridge.create(apkPath));
                 featureContext = new FeatureContext(
                         hostContext,
                         moduleContext != null ? moduleContext : hostContext,
                         hostClassLoader,
                         lpparam,
-                        dexKit,
+                        contextBridge,
                         finder,
                         eventBus,
                         configStore,
@@ -532,13 +537,15 @@ public class ModuleEntry implements IXposedHookLoadPackage {
         return lpClassLoader;
     }
 
-    private DexKitBridge createDexKitBridge(ClassLoader classLoader, String apkPath) {
+    private DexKitQueryBridge createDexKitBridge(ClassLoader classLoader, String apkPath) {
         synchronized (DEXKIT_CREATE_LOCK) {
             String key = apkPath != null ? apkPath : "";
-            DexKitBridge cached = DEXKIT_BRIDGES.get(key);
+            DexKitQueryBridge cached = DEXKIT_BRIDGES.get(key);
             if (cached != null) return cached;
-            // 仅缓存轻量入口；实际查询才加载，连续空闲 30 秒后释放 native 分析资源。
-            DexKitBridge bridge = DexKitBridge.createManaged(apkPath, 30_000L);
+            // DexKit 2.3.1 官方空闲回收托管：与旧版 createManaged(apkPath, 30_000L) 行为一致，
+            // 连续空闲 30 秒后释放 native 分析资源，下次查询自动重建，查询期间由 withBridge 保证有效。
+            DexKitCacheBridge.setIdleTimeoutMillis(30_000L);
+            DexKitQueryBridge bridge = new DexKitQueryBridge("wcx:" + key.hashCode(), key);
             DEXKIT_BRIDGES.put(key, bridge);
             return bridge;
         }

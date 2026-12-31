@@ -7,6 +7,7 @@ import android.text.TextUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -423,10 +424,24 @@ public class RedPacketHooker {
             double money = Double.parseDouble(amount.replaceAll("[^0-9.]", ""));
             if (money <= 0) return;
             com.Johnny.wcx.features.items.payment.stats.RedPacketStatsManager.INSTANCE.addSuccessRecord(
-                null, talker, money, "红包", System.currentTimeMillis(), redPacketId);
+                lookupSender(redPacketId), talker, money, "红包", System.currentTimeMillis(), redPacketId);
         } catch (Throwable ignored) {
             // 统计失败不影响抢红包
         }
+    }
+
+    /** 状态里只按 nativeUrl 存了发送人 wxid，静默领取回调传的是 sendid，这里两种都兼容。 */
+    private String lookupSender(String redPacketId) {
+        if (TextUtils.isEmpty(redPacketId)) return null;
+        String direct = state.senderMap.get(redPacketId);
+        if (!TextUtils.isEmpty(direct)) return direct;
+        for (Map.Entry<String, String> entry : state.senderMap.entrySet()) {
+            if (redPacketId.equals(getNativeUrlParam(entry.getKey(), "sendid"))
+                    && !TextUtils.isEmpty(entry.getValue())) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private void handleSilentFailed(String talker, String nativeUrl, String sendId, String reason) {

@@ -236,9 +236,17 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
     @Volatile
     private var folderIdPredicate: ((String) -> Boolean)? = null
 
-    /** 头像 hook 是否已经装过（归拢会主动调 ensureAvatarHooks，避免重复挂）。 */
-    @Volatile
-    private var avatarHooksInstalled = false
+    /**
+     * 已成功挂上 hook 的目标名（幂等用）。
+     *
+     * 旧实现是一个 boolean：第一次 ensureAvatarHooks 时就把「装过了」置 true，
+     * 哪怕那次因为 DexKit 还没解析完（delegate.isPlaceholder）全部被跳过。
+     * 升级/清数据后首启的时序正好是「先 startup → 后解析完成」，
+     * 结果头像 hook 永远没装上（归拢文件夹头像不显示、自定义好友头像不生效），
+     * 只能重启微信。改成逐目标记录：没装上的下次 ensureAvatarHooks 会重试。
+     */
+    private val installedAvatarHooks: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     /**
      * 头像 hook 只和「需要改哪一类 wxId」有关，和功能开关无关：
@@ -292,9 +300,6 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
     /** 安装全部头像 hook。幂等：归拢（ConversationAggregation）也会主动调一次。 */
     @Synchronized
     fun ensureAvatarHooks() {
-        if (avatarHooksInstalled) return
-        avatarHooksInstalled = true
-
         val hookTargets = listOf(
             "methodConversationAvatar" to methodConversationAvatar,
             "methodMvvmLoadAvatar1" to methodMvvmLoadAvatar1,
@@ -304,6 +309,7 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         )
 
         for ((name, delegate) in hookTargets) {
+            if (name in installedAvatarHooks) continue
             if (delegate.isPlaceholder) {
                 WeLogger.w(TAG, "skipping hook $name: method not found (placeholder) in current WeChat version")
                 continue
@@ -311,11 +317,17 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
 
             // allowMultiple 的委托（如 methodFeatureAvatarSimple1）会把同签名的方法全部返回，
             // 统一遍历候选逐个 hook，避免只挂上第一个导致部分入口漏改头像。
-            val targets = delegate.candidateMethods()
+            // 注意：candidateMethods() 只读 DexMethodDelegate.candidates，而它只在本次进程
+            // 跑过 DexKit find() 后才有值；正常重启走 Dex 缓存（loadDescriptor 只恢复
+            // descriptor），candidates 为空 → 必须回退到 delegate.method（按 descriptor 反射
+            // 得到）。否则 5 个头像入口每次重启后全部被跳过，本地自定义头像整体失效。
+            val targets = runCatching { delegate.candidateMethods() }.getOrDefault(emptyList())
+                .ifEmpty { runCatching { listOf(delegate.method) }.getOrDefault(emptyList()) }
             if (targets.isEmpty()) {
                 WeLogger.w(TAG, "skipping hook $name: no candidate method resolved")
                 continue
             }
+            var hooked = 0
             for (target in targets) {
                 try {
                     target.hookBefore {
@@ -345,12 +357,17 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                     }
                 } catch (e: Exception) {
                     WeLogger.w(TAG, "failed to hook $name on ${target.name}, avatar loading may be affected", e)
+                    continue
                 }
+                hooked++
             }
-            WeLogger.i(TAG, "hook $name set up on ${targets.size} target(s)")
+            if (hooked > 0) {
+                installedAvatarHooks.add(name)
+                WeLogger.i(TAG, "hook $name set up on $hooked/${targets.size} target(s)")
+            }
         }
 
-        if (!methodHdGallerySetUsername.isPlaceholder) {
+        if ("methodHdGallerySetUsername" !in installedAvatarHooks && !methodHdGallerySetUsername.isPlaceholder) {
             try {
                 methodHdGallerySetUsername.hookBefore {
                     val username = args.getOrNull(0) as? String ?: return@hookBefore
@@ -373,15 +390,16 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                         }
                     }
                 }
+                installedAvatarHooks.add("methodHdGallerySetUsername")
                 WeLogger.i(TAG, "hook methodHdGallerySetUsername set up successfully")
             } catch (e: Exception) {
                 WeLogger.w(TAG, "failed to hook methodHdGallerySetUsername", e)
             }
-        } else {
+        } else if ("methodHdGallerySetUsername" !in installedAvatarHooks) {
             WeLogger.w(TAG, "skipping hook methodHdGallerySetUsername: method not found (placeholder)")
         }
 
-        WeLogger.i(TAG, "avatar hooks installed (folderAvatarActive=$folderAvatarActive)")
+        WeLogger.i(TAG, "avatar hooks installed=${installedAvatarHooks.size}/6 (folderAvatarActive=$folderAvatarActive)")
     }
 
     override fun onDisable() {
@@ -389,6 +407,9 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         avatarMapCache = null
         clearBitmapCaches()
         boundAvatarViews.clear()
+        // disable() 会 unhookAll() 摘掉全部头像 hook，所以这里要清掉已安装记录，
+        // 否则再次开启时 ensureAvatarHooks 会以为已装过而跳过，头像不再生效。
+        installedAvatarHooks.clear()
         WeLogger.i(TAG, "CustomLocalFriendAvatars disabled, caches cleared")
     }
 

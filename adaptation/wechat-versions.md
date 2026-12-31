@@ -16,6 +16,7 @@
 | 8.0.78 | `https://dldir1v6.qq.com/weixin/android/weixin8078android3180_0x28004e32_arm64.apk` | ✅ | 锚点矩阵 |
 | 8.0.79 | `https://dldir1v6.qq.com/weixin/android/weixin8079android3200_0x28004f30_arm64.apk` | ✅ | **全套分析** |
 | 8.0.80 | `https://dldir1v6.qq.com/weixin/android/weixin8080android3220_0x28005030_arm64.apk` | ✅ | **全套分析 + 全量委托校验** |
+| 8.0.81 | `https://dldir1v6.qq.com/weixin/android/weixin8081android3240_0x28005131_arm64_1.apk` | ✅ | **全量委托校验 + DexFinder 校验** |
 
 - 7 条直链已于 2026-10-29 逐条 `curl -I` 实测 200（不是推测）。
 - **直链索引来源**（新版本出现时先来这里取，省去猜 hash）：
@@ -139,6 +140,22 @@
 
 **引擎教训**：`d.string()` 异常若在方法级 try 里，会中断整个方法的指令扫描（长构造器中间一炸后面全漏），
 必须做**单条指令级容错**。此坑已修（verify_dexfinder2.py）。
+
+### 3.7 8.0.81（versionCode 3240）全量校验（2026-12-17）
+
+官网新直链 `https://dldir1v6.qq.com/weixin/android/weixin8081android3240_0x28005131_arm64_1.apk`
+（296,719,575 B，18 dex，versionName 8.0.81 / versionCode 3240）。与 2026-11 的 8.0.81 包（同为 3240，
+0x28004f30）逐 dex 比对：
+
+- 18 个 dex 中 8 个字节完全一致；其余 10 个只有极小改动：被删 46 条字符串 / 3 个类
+  （`com.tencent.mars.xlog.MMXlogOpt`、`MMXlogOpt$RecentLogEntry`、`f86.a`），新增 56 条字符串
+  （xlog 补丁、`com.tencent.wechat.aff.chatbot.*` 等）。无任何业务类、锚点串、方法签名变化。
+- 全量委托校验（`extract_props.py` 1045 个委托 → `verify_props.py`）：新旧 8.0.81 结果**逐项完全一致**：
+  OK 724 / WARN 44 / SIG 24 / FAIL 45 / SKIP 208。
+- Hchat 侧 `DexFinder.java`（36 resolve / 65 matcher 组 / 81 特征串）：结果一致，仅
+  `resolveReceiveLuckyMoney` / `resolveOpenLuckyMoney` 两组全死（8.0.79 起已知）。
+- 结论：**8.0.81 build 3240 无需重描锚点，现有适配直接可用**；仅补 `WeChatVersions` 的
+  `MM_8_0_80 = 3220` / `MM_8_0_81 = 3240`（「已适配微信版本」显示）并在 proguard keep 该常量类。
 
 ### 3.2 notifyConversationChanged（会话变更通知）
 - 目标形状 `(int, ConversationStorage超类, Object) → void`。

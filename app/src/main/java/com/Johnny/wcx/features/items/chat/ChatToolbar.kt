@@ -46,11 +46,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -114,6 +115,7 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.android.getTopMostActivity
 import com.Johnny.wcx.utils.now
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
@@ -378,6 +380,9 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
     )
 
     private val toolsState = MutableStateFlow<List<Pair<String, MenuItem>>>(emptyList())
+
+    /** 设置弹窗保存后自增，通知已注入的聊天页工具栏立即按新配置重组。 */
+    private val toolbarConfigVersion = MutableStateFlow(0)
 
     /**
      * 自检回执：注入/采集环节的**实际结果**。null = 正常，或还没进过聊天页（无法判断）。
@@ -726,15 +731,20 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
             setContent {
                 InjectedUiTheme {
                     val tools by toolsState.collectAsStateWithLifecycle()
-                    val itemsOrder = remember { itemsOrder }
-                    val enabledItems = remember { enabledItems }
-                    val displayMode = remember { ToolbarDisplayMode.fromPreference(displayModeValue) }
+                    val configVersion by toolbarConfigVersion.collectAsStateWithLifecycle()
+                    val displayMode = remember(configVersion) {
+                        ToolbarDisplayMode.fromPreference(displayModeValue)
+                    }
 
-                    val sortedVisibleItems = remember(tools) {
+                    // WePrefs 委托每次读取都是最新值；把 configVersion 作为 key，
+                    // 设置弹窗点「确定」后立刻按新顺序/开关重新计算。旧实现把 itemsOrder/enabledItems
+                    // 用 remember 冻在首帧，聊天页工具栏顺序永远不变（收藏置顶了最上面还是相册）。
+                    val sortedVisibleItems = remember(tools, configVersion) {
                         if (tools.isEmpty()) return@remember emptyList()
 
                         val firstTool = tools[0].second
                         val orderList = normalizeOrder(itemsOrder.split(",").filter { it.isNotEmpty() })
+                        val enabledSet = enabledItems
                         val list = mutableListOf<Pair<String, () -> Unit>>()
 
                         list.add(QUICK_REPLY_NAME to {
@@ -751,7 +761,7 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
                         }
 
                         list.distinctBy { it.first }
-                            .filter { it.first in enabledItems }
+                            .filter { it.first in enabledSet }
                             .sortedBy { item ->
                                 val idx = orderList.indexOf(item.first)
                                 if (idx == -1) Int.MAX_VALUE else idx
@@ -960,6 +970,8 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
                         itemsOrder = currentOrder.joinToString(",")
                         enabledItems = currentEnabled.toSet()
                         displayModeValue = currentDisplayMode.preferenceValue
+                        // 已注入的聊天页工具栏立刻按新配置重组（顺序/开关/显示样式）
+                        toolbarConfigVersion.value = toolbarConfigVersion.value + 1
                         onDismiss()
                     }) {
                         Text("确定")
@@ -1182,10 +1194,24 @@ private fun <T> ReorderableList(
     itemContent: @Composable (item: T, dragHandleModifier: Modifier) -> Unit,
 ) {
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
     var draggingKey by remember { mutableStateOf<Any?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    /** 0 = 不自动滚动；-1 向上；1 向下。 */
+    var autoScrollDir by remember { mutableIntStateOf(0) }
+
+    // 拖到视口上下边缘时持续自动滚动。
+    // 旧实现只在手指每次移动时 scrollBy(12f) 一次，手指停住就不动了（长列表要反复挪动
+    // 手指才能一点一点滚）；这里改成拖到边缘后就一直滚，直到手指移开边缘或松手。
+    LaunchedEffect(draggingKey, autoScrollDir) {
+        if (draggingKey == null || autoScrollDir == 0) return@LaunchedEffect
+        while (true) {
+            // scrollBy 返回本次实际消费的像素（Float），滚不动时为 0
+            val consumed = listState.scrollBy(autoScrollDir * 24f)
+            if (consumed == 0f) break
+            delay(16L)
+        }
+    }
 
     LazyColumn(
         state = listState,
@@ -1205,16 +1231,19 @@ private fun <T> ReorderableList(
                         if (listState.layoutInfo.visibleItemsInfo.any { it.key == key }) {
                             draggingKey = key
                             dragOffset = 0f
+                            autoScrollDir = 0
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
                         }
                     },
                     onDragCancel = {
                         draggingKey = null
                         dragOffset = 0f
+                        autoScrollDir = 0
                     },
                     onDragEnd = {
                         draggingKey = null
                         dragOffset = 0f
+                        autoScrollDir = 0
                     },
                     onDrag = { change, amount ->
                         change.consume()
@@ -1245,12 +1274,10 @@ private fun <T> ReorderableList(
 
                         val viewport = listState.layoutInfo
                         val center = currentInfo.offset + dragOffset + currentInfo.size / 2
-                        when {
-                            center < viewport.viewportStartOffset + 56 && listState.canScrollBackward ->
-                                coroutineScope.launch { listState.scrollBy(-12f) }
-
-                            center > viewport.viewportEndOffset - 56 && listState.canScrollForward ->
-                                coroutineScope.launch { listState.scrollBy(12f) }
+                        autoScrollDir = when {
+                            center < viewport.viewportStartOffset + 56 && listState.canScrollBackward -> -1
+                            center > viewport.viewportEndOffset - 56 && listState.canScrollForward -> 1
+                            else -> 0
                         }
                     },
                 )

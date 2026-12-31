@@ -23,6 +23,7 @@ import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.createInstance
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
+import com.Johnny.wcx.features.api.ui.WeMomentsApi
 import com.Johnny.wcx.features.api.ui.WeMomentsContextMenuApi
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
@@ -68,15 +69,26 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
         return listOf(
             WeMomentsContextMenuApi.MenuItem(
                 777006,
-                "伪点赞",
+                "伪点赞/清除伪点赞",
                 StarIcon,
                 { _, _ -> true }
             ) { moment ->
+                val snsInfo = moment.snsInfo
+                if (snsInfo == null) {
+                    showToast("读取朋友圈信息失败，请重试")
+                    return@MenuItem
+                }
+                val snsId = snsInfo.reflekt().getField("field_snsId", true) as? Long
+                if (snsId == null) {
+                    showToast("读取朋友圈 ID 失败")
+                    return@MenuItem
+                }
+                if (!fakeLikeWxIds[snsId].isNullOrEmpty()) {
+                    clearFakeLikes(snsId)
+                    return@MenuItem
+                }
                 val contacts = WeDatabaseApi.getContacts()
-                val snsInfo = moment.snsInfo!!
-                val snsId = snsInfo.reflekt().getField("field_snsId", true) as Long
-
-                val currentSelected = fakeLikeWxIds[snsId] ?: emptySet()
+                val currentSelected = emptySet<String>()
 
                 showComposeDialog(moment.activity) {
                     var countInput by remember { mutableStateOf("") }
@@ -95,13 +107,7 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                                                 initialSelectedWxIds = currentSelected,
                                                 onDismiss = onDismiss,
                                                 onConfirm = { selectedWxids ->
-                                                    if (selectedWxids.isEmpty()) {
-                                                        fakeLikeWxIds.remove(snsId)
-                                                        showToast("已清除伪点赞配置")
-                                                    } else {
-                                                        fakeLikeWxIds[snsId] = selectedWxids
-                                                        showToast("已设置 ${selectedWxids.size} 个伪点赞")
-                                                    }
+                                                    applyFakeLikes(snsId, selectedWxids.toSet())
                                                     onDismiss()
                                                 }
                                             )
@@ -131,14 +137,9 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                                             showToast("请输入有效数量!")
                                             return@Button
                                         }
-                                        if (count == 0) {
-                                            fakeLikeWxIds.remove(snsId)
-                                            showToast("已清除伪点赞配置")
-                                        } else {
-                                            val selected = contacts.shuffled().take(count).map { it.wxId }.toSet()
-                                            fakeLikeWxIds[snsId] = selected
-                                            showToast("已随机设置 ${selected.size} 个伪点赞")
-                                        }
+                                        val selected = if (count <= 0) emptySet()
+                                        else contacts.shuffled().take(count).map { it.wxId }.toSet()
+                                        applyFakeLikes(snsId, selected)
                                         onDismiss()
                                     }) { Text("确定") }
                                 }
@@ -146,9 +147,8 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                         },
                         dismissButton = {
                             TextButton({
+                                applyFakeLikes(snsId, emptySet())
                                 onDismiss()
-                                fakeLikeWxIds.remove(snsId)
-                                showToast("已清除伪点赞配置")
                             }) { Text("清除") }
                         },
                         confirmButton = { TextButton(onDismiss) { Text("取消") } }
@@ -158,12 +158,74 @@ object FakeMomentsLikes : SwitchFeature(), WeMomentsContextMenuApi.IMenuItemsPro
         )
     }
 
+    private fun readSnsId(moment: WeMomentsContextMenuApi.MomentsContext): Long? =
+        runCatching { moment.snsInfo?.reflekt()?.getField("field_snsId", true) as? Long }.getOrNull()
+
+    /** 清除某条朋友圈的伪点赞：从内存配置和 attrBuf 里同时移除，并刷新列表。 */
+    private fun clearFakeLikes(snsId: Long) {
+        val old = fakeLikeWxIds.remove(snsId) ?: return
+        var updatedObj: SnsObject? = null
+        val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
+            updatedObj = obj
+            @Suppress("UNCHECKED_CAST")
+            val list = obj.LikeUserList as? MutableList<Any>
+            if (list != null) {
+                list.removeAll { item ->
+                    runCatching { snsUserProtobufClassWxIdField.get(item) as? String }.getOrNull() in old
+                }
+                obj.LikeUserList = LinkedList(list)
+                obj.LikeUserListCount = list.size
+                obj.LikeCount = list.size
+                if (list.isEmpty()) obj.LikeFlag = 0
+            }
+        }
+        FakeMomentsComments.refreshMomentsLists(snsId, updatedObj)
+        showToast(if (ok) "已清除伪点赞" else "已清除配置，刷新朋友圈后生效")
+        WeLogger.i(TAG, "已清除伪点赞 snsId=$snsId count=${old.size} rewriteOk=$ok")
+    }
+
     override fun onUpdate(table: String, values: ContentValues, whereClause: String?, whereArgs: Array<String>?, conflictAlgorithm: Int) {
         try {
             injectFakeLikes(table, values)
         } catch (e: Throwable) {
             WeLogger.e(TAG, "failed to handle database update", e)
         }
+    }
+
+    /** 立即落库并刷新详情页内存，无需下滑刷新。 */
+    private fun applyFakeLikes(snsId: Long, wxIds: Set<String>) {
+        if (wxIds.isEmpty()) {
+            fakeLikeWxIds.remove(snsId)
+            showToast("已清除伪点赞配置")
+        } else {
+            fakeLikeWxIds[snsId] = wxIds
+            showToast("已设置 ${wxIds.size} 个伪点赞")
+        }
+        var updatedObj: SnsObject? = null
+        val ok = WeMomentsApi.rewriteSnsInfoAttrBuf(snsId) { obj ->
+            @Suppress("UNCHECKED_CAST")
+            val list = obj.LikeUserList as? MutableList<Any> ?: LinkedList()
+            val removed = fakeLikeWxIds[snsId] ?: emptySet()
+            list.removeAll { item ->
+                runCatching { snsUserProtobufClassWxIdField.get(item) as? String }.getOrNull() in removed
+            }
+            val fake = LinkedList<Any>().apply {
+                wxIds.forEach { wxid ->
+                    snsUserProtobufClass.createInstance().apply {
+                        snsUserProtobufClassWxIdField.set(this, wxid)
+                        add(this)
+                    }
+                }
+            }
+            list.addAll(fake)
+            obj.LikeUserList = LinkedList(list)
+            obj.LikeUserListCount = list.size
+            obj.LikeCount = list.size
+            obj.LikeFlag = if (list.isEmpty()) 0 else 1
+            updatedObj = obj
+        }
+        FakeMomentsComments.refreshMomentsLists(snsId, updatedObj)
+        if (!ok) WeLogger.w(TAG, "伪点赞即时落库失败 snsId=$snsId（配置已保存，写库时补回）")
     }
 
     private fun injectFakeLikes(tableName: String, values: ContentValues) = runCatching {

@@ -3,8 +3,8 @@
 package com.Johnny.wcx.utils.reflection
 
 import android.annotation.SuppressLint
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import dev.ujhhgtg.reflekt.utils.makeAccessible
 import com.Johnny.wcx.utils.WeLogger
 import java.lang.ref.WeakReference

@@ -29,13 +29,31 @@ class GroupRenameMonitorRuntime(
     private val recentInserts = ConcurrentHashMap<String, Long>()
     private val atPattern = Regex("\\[AtWx=([^\\]]+)]")
 
+    /** 订阅状态：DexReady 之前微信 API 还没解析完，install 会被调用第二次补齐。 */
+    @Volatile
+    private var changeApiSubscribed = false
+
+    /**
+     * 幂等安装。WCX 的引导是在 DexKit 任务里装的 Feature，那时 chatroomChanges() 可能还没解析出来，
+     * 所以 Feature 会在 Events.DexReady 后重新调用一次这里，把没订上的部分补上。
+     * （与 GroupLeaveMonitorRuntime.install 同款修复；缺这个导致 8.0.81 上「群成员改名提示」完全没反应）
+     */
     fun install(track: (Any?) -> Unit) {
-        val changes = WeChatApis.contact().chatroomChanges() ?: WeChatApis.chatroomChanges()
+        if (changeApiSubscribed) {
+            preloadSnapshots()
+            return
+        }
+        val changes = runCatching {
+            WeChatApis.contact().chatroomChanges() ?: WeChatApis.chatroomChanges()
+        }.getOrNull()
         if (changes == null) {
             logger("群聊变更 API 未就绪", null)
             return
         }
-        track(changes.subscribe { change -> handleChatroomChange(change) })
+        val subscribed = runCatching {
+            track(changes.subscribe { change -> handleChatroomChange(change) })
+        }.onFailure { logger("群聊变更订阅失败", it) }.isSuccess
+        if (subscribed) changeApiSubscribed = true
         preloadSnapshots()
     }
 

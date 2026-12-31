@@ -37,7 +37,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import androidx.core.view.isVisible
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import com.Johnny.wcx.features.api.core.models.MessageInfo
 import com.Johnny.wcx.features.api.ui.WeChatMessageViewApi
@@ -189,8 +189,9 @@ object MessageTimeEnhancements : ClickableFeature(),
             time.setPadding(time.paddingLeft, verticalPaddingPx, time.paddingRight, verticalPaddingPx)
         }
 
+        val parent = time.parent as? RelativeLayout
         val lp = time.layoutParams as? RelativeLayout.LayoutParams
-        if (lp != null) {
+        if (lp != null && parent != null) {
             val newMarginStart: Int
             val newMarginEnd: Int
             val newGravity: Int
@@ -219,6 +220,16 @@ object MessageTimeEnhancements : ClickableFeature(),
                     newMarginEnd = 0
                     newGravity = Gravity.START
                 }
+            }
+            // 时间始终在消息上方：不改动 RelativeLayout 的竖直依赖规则，
+            // 避免与微信消息项的 BELOW/ALIGN 关系形成环导致闪退或错乱。
+            if (lp.getRule(RelativeLayout.BELOW) != 0) {
+                lp.removeRule(RelativeLayout.BELOW)
+                rulesChanged = true
+            }
+            if (lp.getRule(RelativeLayout.ALIGN_PARENT_TOP) == 0) {
+                lp.addRule(RelativeLayout.ALIGN_PARENT_TOP, -1)
+                rulesChanged = true
             }
             // 只有规则/边距/重力真的变了才写回；setter 每次都会 requestLayout，
             // 无条件写回会让 bind 后的 RecyclerView 反复重排、滚动位置漂移。

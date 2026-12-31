@@ -54,6 +54,8 @@ object SuperConversationPinning : SwitchFeature(),
     @Volatile
     private var priorities: Map<String, Int> = emptyMap()
 
+    fun priorities(): Map<String, Int> = priorities
+
     private val mvvmOrderingApplied = AtomicBoolean()
 
 //    private val conversationOrder = Regex(
@@ -161,6 +163,7 @@ object SuperConversationPinning : SwitchFeature(),
         mvvmOrderingApplied.set(false)
         WeLogger.i(TAG, "saved priority $priority for $talker")
         WeConversationApi.reloadConversations()
+        runCatching { h.Hchat.hooks.items.conversationgroup.ConversationGroupRuntime.refreshVisibleGroupPages() }
     }
 
 //    private fun hookSqliteWrapperQueries() {

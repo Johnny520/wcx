@@ -1,14 +1,16 @@
 package com.Johnny.wcx.features.items.chat
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.view.View
 import android.view.ViewGroup
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.reflection.ClassLoaders
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
+import com.Johnny.wcx.loader.compat.XposedHelpers
 
 /**
  * 隐藏输入框右侧的「语音转文字」按钮。
@@ -39,8 +41,29 @@ object DisableSpeechToTextButton : SwitchFeature() {
             XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? ViewGroup ?: return
-                    // 构造期还没 addView 完，post 到下一帧再找
-                    footer.post { runCatching { hideSpeechButton(footer) } }
+                    // ChatFooter 这个类名还被用于朋友圈评论、搜索等输入栏，
+                    // 只在聊天页（ChattingUI）里隐藏，避免误伤其它输入框。
+                    if (!isChatInputFooter(footer)) {
+                        WeLogger.i(TAG, "非聊天输入栏，跳过：$SPEECH_INPUT")
+                        return
+                    }
+                    // 构造期还没 addView 完；等挂到窗口后再判断是不是主输入栏，
+                    // 避免误伤长按弹出的浮层输入框（它不是 Activity content 的子树）。
+                    footer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {
+                            v.removeOnAttachStateChangeListener(this)
+                            v.post {
+                                runCatching {
+                                    if (isInActivityContent(v)) hideSpeechButton(v)
+                                    else WeLogger.i(TAG, "非主输入栏浮层，跳过")
+                                }
+                            }
+                        }
+
+                        override fun onViewDetachedFromWindow(v: View) {
+                            v.removeOnAttachStateChangeListener(this)
+                        }
+                    })
                 }
             })
             WeLogger.i(TAG, "已安装（$CHAT_FOOTER）")
@@ -49,7 +72,30 @@ object DisableSpeechToTextButton : SwitchFeature() {
         }
     }
 
-    private fun hideSpeechButton(root: ViewGroup) {
+    /** 从 View 的 Context 一路解包到 Activity，判断是否聊天页输入栏。 */
+    private fun isChatInputFooter(view: View): Boolean {
+        var context = view.context
+        var depth = 0
+        while (context is ContextWrapper && context !is Activity && depth < 8) {
+            context = context.baseContext ?: break
+            depth++
+        }
+        val name = (context as? Activity)?.javaClass?.name.orEmpty()
+        return name == "com.tencent.mm.ui.chatting.ChattingUI" || name.contains(".chatting.")
+    }
+
+    private fun isInActivityContent(view: View): Boolean {
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 24) {
+            if (current.id == android.R.id.content) return true
+            current = current.parent as? View
+            depth++
+        }
+        return false
+    }
+
+    private fun hideSpeechButton(root: View) {
         val target = findSpeechInput(root)
         if (target == null) {
             WeLogger.i(TAG, "本次未找到 $SPEECH_INPUT（可能是非语音输入场景或版本结构变化）")

@@ -99,6 +99,7 @@ import kotlinx.coroutines.withContext
 import kotlin.io.path.extension
 import kotlin.io.path.fileSize
 import kotlin.time.Duration.Companion.milliseconds
+import h.Hchat.ui.miuix.VoiceStudioEmbedded
 
 data class VoicePanelActions(
     val reloadLocal: suspend () -> List<VoicePack> = { emptyList() },
@@ -164,6 +165,8 @@ data class VoicePanelActions(
         onStarted: () -> Unit,
         onComplete: (Result<String>) -> Unit,
     ) -> Unit = { _, _, _ -> },
+    /** 从「文字转语音」页进入上游语音工作台（录音 / TTS / 裁剪调音 / 导出）。 */
+    val onOpenStudio: (() -> Unit)? = null,
 )
 
 enum class VoiceImportMode {
@@ -679,6 +682,7 @@ private fun VoicePanelContent(
                         TtsMode.SYSTEM -> actions.convertSystem(ttsText)
                         TtsMode.EDGE -> actions.convertEdge(ttsText, selectedEdgeVoice)
                         TtsMode.CLONE -> actions.convertClone(ttsText, selectedClone!!)
+                        TtsMode.ONLINE -> Result.failure(IllegalStateException("文本转语音引擎请直接生成语音"))
                     }
                     progressMessage = null
                     result.onSuccess { preview ->
@@ -687,6 +691,7 @@ private fun VoicePanelContent(
                             TtsMode.SYSTEM -> "系统 TTS"
                             TtsMode.EDGE -> "Edge TTS"
                             TtsMode.CLONE -> selectedClone?.name ?: "克隆语音"
+                            TtsMode.ONLINE -> "文本转语音"
                         }
                     }.onFailure { operationMessage = it.message ?: "语音转换失败" }
                 }
@@ -1014,6 +1019,7 @@ private fun VoicePanelContent(
             )
         }
 
+        VoiceDestination.TTS -> emptyList()
         VoiceDestination.SEARCH -> emptyList()
         VoiceDestination.ONLINE -> buildList {
             add(PanelAction(MaterialSymbols.Outlined.Arrow_back, "返回", providerParent != null) {
@@ -1298,6 +1304,9 @@ private fun VoicePanelContent(
                             }
                         },
                         onSendConverted = ::sendConvertedTts,
+                        studioContent = {
+                            VoiceStudioEmbedded(onBack = { ttsMode = TtsMode.SYSTEM })
+                        },
                         onSynthesize = {
                             val count = ttsText.codePointCount(0, ttsText.length)
                             if (ttsText.isBlank()) operationMessage = "转换文字不能为空"
@@ -1310,6 +1319,7 @@ private fun VoicePanelContent(
                                         TtsMode.EDGE -> actions.synthesizeEdge(ttsText, selectedEdgeVoice)
                                         TtsMode.CLONE -> selectedClone?.let { actions.synthesizeClone(ttsText, it) }
                                             ?: Result.failure(IllegalStateException("请先选择音色"))
+                                        TtsMode.ONLINE -> Result.success(Unit)
                                     }
                                     progressMessage = null
                                     showToastSuspend(context, result.exceptionOrNull()?.message ?: "语音发送成功")

@@ -1,7 +1,8 @@
 package h.Hchat.hooks.items.miniprogramsplashad
 
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
+import java.io.File
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -23,9 +24,11 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(SkipGlobalMiniProgramSplashAdsSettingsProvider())
+        syncCrossProcessState(context.hostContext(), isEnabled(context.hostContext()))
     }
 
     override fun onFeatureInstall(context: FeatureContext) {
+        syncCrossProcessState(context.hostContext(), isEnabled(context.hostContext()))
         runtime = SkipGlobalMiniProgramSplashAdsRuntime(context, ::logFeatureError)
         DexInstallScheduler.schedule(
             ID,
@@ -35,6 +38,11 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
         ) {
             runtime?.install() == true
         }
+    }
+
+    override fun onFeatureDestroy(context: FeatureContext) {
+        super.onFeatureDestroy(context)
+        syncCrossProcessState(context.hostContext(), false)
     }
 
     private fun logFeatureError(message: String, throwable: Throwable?) {
@@ -48,6 +56,41 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
             "Hchat_skip_global_mini_program_splash_ads_method_cache"
         internal const val CACHE_SPLASH_AD_CHECK_METHOD = "splash_ad_check_method"
         private val installedLoaders = HashSet<String>()
+        private const val STATE_FILE_NAME = "skip_global_mini_program_splash_ads.state"
+        private val stateWriteLock = Any()
+
+        /** 主进程把开关状态原子写入文件，避免子进程 SharedPreferences 跨进程缓存误报。 */
+        @JvmStatic
+        fun syncCrossProcessState(context: Context?, enabled: Boolean) {
+            if (context == null) return
+            synchronized(stateWriteLock) {
+                runCatching {
+                    val dir = HchatStorage.storageDir(context)
+                    if (!dir.exists() && !dir.mkdirs()) return@runCatching
+                    val value = if (enabled) "1" else "0"
+                    val target = File(dir, STATE_FILE_NAME)
+                    val temp = File(dir, "$STATE_FILE_NAME.tmp")
+                    temp.writeText(value)
+                    if (!temp.renameTo(target)) {
+                        target.writeText(value)
+                        temp.delete()
+                    }
+                }.onFailure {
+                    HLog.e("$TAG 写入小程序开屏广告跨进程状态失败: ${it.message}", it)
+                }
+            }
+        }
+
+        @JvmStatic
+        fun isEnabledChildProcess(context: Context?): Boolean {
+            if (context == null) return false
+            val state = runCatching {
+                File(HchatStorage.storageDir(context), STATE_FILE_NAME).readText().trim()
+            }.getOrNull()
+            if (state == "1") return true
+            if (state == "0") return false
+            return isEnabled(context)
+        }
 
         @JvmStatic
         fun isEnabled(context: Context?): Boolean {
@@ -90,7 +133,7 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
                     CACHE_SPLASH_AD_CHECK_METHOD
                 )?.takeIf(::isSplashAdCheckMethod) ?: return false
                 return runCatching {
-                    hookSplashAdCheckMethod(method, context)
+                    hookSplashAdCheckMethod(method, context, context.applicationInfo.processName != context.packageName)
                     installedLoaders.add(loaderKey)
                     true
                 }.getOrElse {
@@ -189,10 +232,15 @@ private fun isSplashAdCheckMethod(method: Method): Boolean {
         method.parameterTypes[0].name.startsWith("com.tencent.mm.plugin.appbrand.")
 }
 
-private fun hookSplashAdCheckMethod(method: Method, context: Context) {
+private fun hookSplashAdCheckMethod(method: Method, context: Context, crossProcess: Boolean = false) {
     HookRegistry.get().hook(method, object : XC_MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
-            if (SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context)) {
+            val enabled = if (crossProcess) {
+                SkipGlobalMiniProgramSplashAdsFeature.isEnabledChildProcess(context)
+            } else {
+                SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context)
+            }
+            if (enabled) {
                 param.result = false
             }
         }

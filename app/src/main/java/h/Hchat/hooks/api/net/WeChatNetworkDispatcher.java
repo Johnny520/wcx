@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import de.robv.android.xposed.XC_MethodHook;
+import com.Johnny.wcx.loader.compat.XC_MethodHook;
 
 /**
  * 微信网络发包器缓存与发包封装。
@@ -40,6 +40,18 @@ public class WeChatNetworkDispatcher {
 
     public void hookNetworkQueue(Class<?> netQueueClass) {
         hookNetworkQueue(netQueueClass, Collections.emptyList());
+    }
+
+    public void hookNetworkQueue(Class<?> netQueueClass, List<Class<?>> candidates, Class<?> mmKernelClass) {
+        hookNetworkQueue(netQueueClass, candidates);
+    }
+
+    public Object currentQueue() {
+        return dispatcherInstance;
+    }
+
+    public void releaseHooks() {
+        dispatcherInstance = null;
     }
 
     public synchronized void hookNetworkQueue(Class<?> netQueueClass, List<Class<?>> candidates) {
@@ -82,6 +94,11 @@ public class WeChatNetworkDispatcher {
         } else if (hooked > 0) {
             log("网络队列补装Hook: classes=" + classes.size() + " methods=" + hooked);
         }
+    }
+
+    public boolean send(Object request, Object queue) {
+        if (queue != null && queue != dispatcherInstance) return false;
+        return send(request);
     }
 
     public boolean send(Object request) {

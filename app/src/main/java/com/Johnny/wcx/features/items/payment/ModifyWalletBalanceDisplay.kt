@@ -126,26 +126,56 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
             val raw = args[0] as? String ?: return@hookBefore
             args[0] = applyConfig(raw, lqtBalance, lqtRealtimeEnabled, lqtRealtimeOffsetYuan)
         }
-        // 8.0.77 反查：网络结算场景结束（onGYNetEnd/doScene）会用真实余额再次调用
-        // e(String, boolean) 刷新显示，是"显示一秒后恢复"的来源。存在时按零钱配置覆盖；
-        // 匹配不到（其它版本改名）时静默跳过，不影响既有 hook。
+        // e / g / setMoney 是「单一金额 + 标志位」的通用刷新入口：8.0.81 实测它们的调用方
+        // 已经按页面分流 —— MallIndexUI/MallIndexUIv2（钱包首页）调 setMoney 显示零钱；
+        // WeCoinRechargeView / KindaMoneyLoadingView（零钱通充值与零钱通页）调 e → f。
+        // 之前一律按零钱覆盖，零钱通页面的显示就被改成零钱的伪装值（用户说的「混淆」）。
+        // 现在按调用栈里的页面特征分派配置；识别不了来源时回落零钱（保持 8.0.77 行为）。
         if (!methodE.isPlaceholder && !methodG.isPlaceholder) {
             methodE.hookBefore {
                 val raw = args[0] as? String ?: return@hookBefore
-                args[0] = applyConfig(raw, balance, realtimeEnabled, realtimeOffsetYuan)
+                val cfg = resolveBalanceConfigByCaller()
+                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
             }
             methodG.hookBefore {
                 val raw = args[0] as? String ?: return@hookBefore
-                args[0] = applyConfig(raw, balance, realtimeEnabled, realtimeOffsetYuan)
+                val cfg = resolveBalanceConfigByCaller()
+                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
             }
         }
-        // 兜底：setMoney(String) 调用者（8.0.77 亦存在），同样按零钱配置覆盖。
+        // 兜底：setMoney(String) 调用者（8.0.77 亦存在），同样按来源分派。
         if (!methodSetMoney.isPlaceholder) {
             methodSetMoney.hookBefore {
                 val raw = args[0] as? String ?: return@hookBefore
-                args[0] = applyConfig(raw, balance, realtimeEnabled, realtimeOffsetYuan)
+                val cfg = resolveBalanceConfigByCaller()
+                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
             }
         }
+    }
+
+    /** 零钱三元组。 */
+    private fun walletConfig(): Triple<String?, Boolean, String> =
+        Triple(balance, realtimeEnabled, realtimeOffsetYuan)
+
+    /** 零钱通三元组。 */
+    private fun lqtConfig(): Triple<String?, Boolean, String> =
+        Triple(lqtBalance, lqtRealtimeEnabled, lqtRealtimeOffsetYuan)
+
+    /**
+     * 按调用栈分派零钱 / 零钱通配置。
+     *
+     * 余额刷新是低频调用（进页面才刷一次），取一次调用栈开销可忽略。
+     * - 栈里出现 WeCoin / Kinda（零钱通充值页、零钱通 Kinda 渲染层）→ 零钱通配置；
+     * - 栈里出现 MallIndex（8.0.81+ 钱包首页）→ 零钱配置；
+     * - 其余（8.0.77 的网络结算刷新等，来源分不清）→ 零钱配置，与旧行为一致。
+     */
+    private fun resolveBalanceConfigByCaller(): Triple<String?, Boolean, String> {
+        val stack = Thread.currentThread().stackTrace
+        for (el in stack) {
+            val c = el.className
+            if (c.contains("WeCoin") || c.contains("Kinda")) return lqtConfig()
+        }
+        return walletConfig()
     }
 
     /**

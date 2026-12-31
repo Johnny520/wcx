@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.hideavatar
 
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -73,7 +73,8 @@ private class HideChatAvatarRuntime(
         return runCatching {
             HookRegistry.get().hook(method, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    applyVisibility(param.args)
+                    runCatching { applyVisibility(param.args) }
+                        .onFailure { HLog.e("$TAG 应用聊天头像可见性失败: ${it.message}", it) }
                 }
             })
             installed = true
@@ -93,11 +94,45 @@ private class HideChatAvatarRuntime(
         } else {
             prefs.getBoolean(HideChatAvatarSettings.KEY_HIDE_OTHER, HideChatAvatarSettings.DEFAULT_HIDE_OTHER)
         }
+        val scopeEnabled = when (isGroupChatMessage(message)) {
+            true -> prefs.getBoolean(
+                HideChatAvatarSettings.KEY_HIDE_GROUP,
+                HideChatAvatarSettings.DEFAULT_HIDE_GROUP
+            )
+            false -> prefs.getBoolean(
+                HideChatAvatarSettings.KEY_HIDE_PRIVATE,
+                HideChatAvatarSettings.DEFAULT_HIDE_PRIVATE
+            )
+            // 无法判断会话类型时不扩大开关范围，沿用旧行为。
+            null -> true
+        }
         val holder = args.firstOrNull { it != null && avatarFields(it.javaClass) != null } ?: return
         val fields = avatarFields(holder.javaClass) ?: return
         val avatar = KavaReflector.readField(fields.avatar, holder) as? View ?: return
         val mask = KavaReflector.readField(fields.mask, holder) as? View
-        applyAvatarLayout(avatar, mask, hide)
+        applyAvatarLayout(avatar, mask, hide && scopeEnabled)
+    }
+
+    private fun isGroupChatMessage(message: Any): Boolean? {
+        val talker = readMessageTalker(message)
+            .ifBlank { WeChatApis.chatPage()?.currentTalker().orEmpty() }
+        if (talker.isBlank()) return null
+        return talker.endsWith("@chatroom") || talker.endsWith("@im.chatroom")
+    }
+
+    private fun readMessageTalker(message: Any): String {
+        runCatching {
+            KavaReflector.invoke(
+                KavaReflector.findMethod(message.javaClass, "getTalker"),
+                message
+            ) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        for (name in arrayOf("field_talker", "talker")) {
+            (KavaReflector.readField(message, name) as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return ""
     }
 
     private fun applyAvatarLayout(avatar: View, mask: View?, hide: Boolean) {

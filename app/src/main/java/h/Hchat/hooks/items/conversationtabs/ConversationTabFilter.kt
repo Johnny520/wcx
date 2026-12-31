@@ -44,6 +44,12 @@ internal class ConversationTabFilter(val tab: ConversationTab) {
         }
     }
 
+    fun acceptsForUnreadCount(username: String, unread: Int, mutedUnread: Int, verifyFlag: Int): Boolean {
+        if (username.isBlank() || username.startsWith("wxid_hchat_group_") || username in containers) return false
+        if (unread <= 0 && mutedUnread <= 0) return false
+        return accepts(username, unread, mutedUnread, verifyFlag)
+    }
+
     /** Folded conversations are projected as leaves; stored parentRef is never modified. */
     private fun parent(reference: String): String =
         "(CASE WHEN $reference IN ('officialaccounts','service_officialaccounts','photoaccounts','message_fold') " +

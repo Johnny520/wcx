@@ -19,7 +19,7 @@ import android.widget.Adapter
 import android.widget.AdapterView
 import android.widget.TextView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.conversation.WeChatConversationChangeApi
@@ -1124,6 +1124,19 @@ object ConversationGroupRuntime {
         }
     }
 
+    /** 刷新当前可见的原生分组页，使优先级/高级置顶变更即时生效。 */
+    fun refreshVisibleGroupPages(): Boolean {
+        val method = nativeGroupRefreshMethod ?: return false
+        val adapters = synchronized(nativeGroupAdapterParents) {
+            nativeGroupAdapterParents.keys.toList()
+        }
+        var refreshed = false
+        adapters.forEach { adapter ->
+            if (KavaReflector.invokeSuccessfully(method, adapter)) refreshed = true
+        }
+        return refreshed
+    }
+
     private fun reorderNativeGroupCursor(
         context: Context,
         parentTalker: String,
@@ -1173,10 +1186,17 @@ object ConversationGroupRuntime {
             originalIndex++
         }
         runCatching { cursor.close() }
+        val priorities = runCatching {
+            com.Johnny.wcx.features.items.chat.SuperConversationPinning.priorities()
+        }.getOrDefault(emptyMap())
         val orderedRows = if (customRanks.isEmpty()) {
-            rows.sortedWith(
-                compareBy<Triple<Int, Int, Array<Any?>>> { it.first }.thenBy { it.second }
-            )
+            (0..2).flatMap { section ->
+                rows.filter { it.first == section }.sortedWith(
+                    compareByDescending<Triple<Int, Int, Array<Any?>>> { item ->
+                        priorities[item.third[usernameIndex]?.toString().orEmpty()] ?: 0
+                    }.thenBy { it.second }
+                )
+            }
         } else {
             (0..2).flatMap { section ->
                 val sectionRows = rows.filter { it.first == section }
@@ -1184,7 +1204,11 @@ object ConversationGroupRuntime {
                     .filterNot { row ->
                         isVirtualTalker(row.third[usernameIndex]?.toString())
                     }
-                    .sortedBy { it.second }
+                    .sortedWith(
+                        compareByDescending<Triple<Int, Int, Array<Any?>>> { row ->
+                            priorities[row.third[usernameIndex]?.toString().orEmpty()] ?: 0
+                        }.thenBy { it.second }
+                    )
                     .iterator()
                 sectionRows.map { row ->
                     if (isVirtualTalker(row.third[usernameIndex]?.toString())) {
@@ -1649,25 +1673,37 @@ object ConversationGroupRuntime {
         val database = WeChatApis.database() ?: return
         val prefs = HchatStorage.preferences(context, ConversationGroupStore.PREFS_NAME)
         val originals = loadOriginalParentRefs(prefs, account)
-        var groups = ConversationGroupStore.load(context)
         val enabled = ConversationGroupStore.isEnabled(context)
         if (!enabled) {
             synchronized(lifecycleLock) {
                 if (!isRuntimeGenerationActive(generation)) return
                 effectiveConversationSnapshot = null
             }
-            ConversationGroupHomeProjection.refresh()
-            val state = loadConversationParents(database, emptySet())
-            val official = state.officialIds(originals)
-            val plan = ConversationGroupParentPolicy.plan(
-                assigned = state.parents.filterKeys { it !in official },
-                current = state.parents,
-                protected = official,
-                originals = originals
-            )
-            applyParentPlan(database, prefs, account, plan)
+            try {
+                val state = loadConversationParents(database, emptySet())
+                val official = state.officialIds(originals)
+                val plan = ConversationGroupParentPolicy.plan(
+                    assigned = emptyMap(),
+                    current = state.parents,
+                    protected = official,
+                    originals = originals
+                )
+                if (!isRuntimeGenerationActive(generation)) return
+                val restored = applyParentPlan(database, prefs, account, plan)
+                if (!isRuntimeGenerationActive(generation) || ConversationGroupStore.accountKey() != account) return
+                if (plan.unresolved.isEmpty() && restored.containsAll(plan.updates.keys) &&
+                    !ConversationGroupStore.isEnabled(context)
+                ) {
+                    cleanupVirtualRows(database, emptySet())
+                }
+            } finally {
+                if (isRuntimeGenerationActive(generation) && ConversationGroupStore.accountKey() == account) {
+                    ConversationGroupHomeProjection.refresh()
+                }
+            }
             return
         }
+        var groups = ConversationGroupStore.load(context)
         val automaticResolution = if (enabled) {
             ConversationGroupAutomaticResolver.resolveForSync(context, groups)
         } else null
@@ -2086,7 +2122,7 @@ object ConversationGroupRuntime {
                 "SELECT username FROM $table WHERE username LIKE ?",
                 arrayOf("$VIRTUAL_PREFIX%")
             ).forEach { row ->
-                value(row, "username").takeIf(String::isNotBlank)?.let(existing::add)
+                value(row, "username").takeIf(::isVirtualTalker)?.let(existing::add)
             }
         }
         (existing - desiredTalkers).forEach { talker ->

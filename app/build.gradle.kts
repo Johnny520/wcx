@@ -46,8 +46,8 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 版本号单一数据源：CI（.github/workflows/ci.yml）直接读取此处，
         // 发版时只需在此递增 versionCode / versionName
-        versionCode = 351
-        versionName = "v351"
+        versionCode = 352
+        versionName = "v352"
 
         buildConfigField("String", "COMMIT_HASH", "\"${gitHash}\"")
         buildConfigField("String", "TAG", "\"WCX\"")
@@ -350,7 +350,7 @@ dependencies {
     compileOnly(files("libs/xposed-api-82.jar"))
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
-    implementation(files("libs/dexkit-2.2.0-76551eb-idle.aar"))
+    implementation(files("libs/dexkit-2.3.1.aar"))
     implementation(libs.hiddenapibypass)
     implementation(project(":libs:common:reflekt"))
     implementation(libs.libsu.core)

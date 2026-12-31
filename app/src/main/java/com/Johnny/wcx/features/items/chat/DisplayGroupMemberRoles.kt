@@ -22,7 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.graphics.toColorInt
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
@@ -206,7 +206,9 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
             }
             // might be null and throw NPE, although it doesn't affect functionality, I don't want it to litter the error logs
             .get() as? TextView? ?: return
-        val displayName = textView.text
+        // 消息 View 复用时 onCreateView 可能在同一 TextView 上重复触发；
+        // 先剥离之前加过的身份胶囊，避免「成员 成员 成员 …」层层叠加。
+        val displayName = stripRoleBadges(textView.text)
 
         val roleText = when (role) {
             1 -> ownerText
@@ -235,7 +237,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
         }
 
         sb.setSpan(
-            RoundedBackgroundSpan(
+            RoleBadgeSpan(
                 backgroundColor = bgColor,
                 textColor = fgColor,
                 cornerRadius = 16f,
@@ -250,7 +252,28 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
     }
 }
 
-private class RoundedBackgroundSpan(
+/**
+ * 消息 View 每次绑定/复用都会触发 onCreateView，而原文本里可能还留着上一次
+ * 加的身份胶囊。用专用 Span 作为标记，剥离所有历史身份标签（群主/管理员/成员
+ * 或用户自定义文案），且不影响昵称上的其它 Span。
+ */
+private fun stripRoleBadges(text: CharSequence): CharSequence {
+    if (text !is Spanned) return text
+    val spans = text.getSpans(0, text.length, RoleBadgeSpan::class.java)
+    if (spans.isEmpty()) return text
+    val out = SpannableStringBuilder(text)
+    spans.sortedByDescending { out.getSpanStart(it) }.forEach { span ->
+        val start = out.getSpanStart(span)
+        if (start < 0) return@forEach
+        var end = out.getSpanEnd(span)
+        if (end < out.length && out[end] == ' ') end++
+        out.delete(start, end)
+        out.removeSpan(span)
+    }
+    return out
+}
+
+private class RoleBadgeSpan(
     private val backgroundColor: Int,
     private val textColor: Int,
     private val cornerRadius: Float = 12f,
@@ -279,6 +302,7 @@ private class RoundedBackgroundSpan(
         paint: Paint
     ) {
         val width = paint.measureText(text, start, end)
+        val previousColor = paint.color
 
         val rect = RectF(x, top.toFloat(), x + width + padding * 2, bottom.toFloat())
 
@@ -287,5 +311,6 @@ private class RoundedBackgroundSpan(
 
         paint.color = textColor
         canvas.drawText(text, start, end, x + padding, y.toFloat(), paint)
+        paint.color = previousColor
     }
 }

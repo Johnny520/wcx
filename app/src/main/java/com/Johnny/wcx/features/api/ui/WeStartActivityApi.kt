@@ -3,7 +3,7 @@ package com.Johnny.wcx.features.api.ui
 import android.app.Activity
 import android.content.ContextWrapper
 import android.content.Intent
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.BuildConfig
 import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature

@@ -4,9 +4,9 @@ import android.app.Activity
 import android.content.Intent
 import com.Johnny.wcx.loader.utils.ActivityLauncher
 import com.Johnny.wcx.utils.WeLogger
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
+import com.Johnny.wcx.loader.compat.XposedHelpers
 import java.lang.ref.WeakReference
 
 /**

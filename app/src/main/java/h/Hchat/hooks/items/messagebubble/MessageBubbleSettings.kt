@@ -1,13 +1,83 @@
 package h.Hchat.hooks.items.messagebubble
 
+import android.content.SharedPreferences
+
+internal data class MessageBubbleLiquidGlassConfig(
+    val enabled: Boolean,
+    val glassEnabled: Boolean,
+    val blurRadius: Int,
+    val glassAlpha: Int,
+    val refraction: Int,
+    val dispersion: Boolean,
+    val cornerRadius: Int,
+    val tintOutgoing: Boolean
+)
+
 object MessageBubbleSettings {
     const val PREFS_NAME = "Hchat_message_bubble_config"
 
     const val KEY_ENABLE = "message_bubble_enable"
     const val KEY_SEPARATE_DARK_MODE = "message_bubble_separate_dark_mode"
 
+    const val KEY_LIQUID_GLASS_ENABLE = "message_bubble_liquid_glass_enable"
+    const val KEY_LIQUID_GLASS_BLUR_ENABLE = "message_bubble_liquid_glass_blur_enable"
+    const val KEY_LIQUID_GLASS_BLUR = "message_bubble_liquid_glass_blur"
+    const val KEY_LIQUID_GLASS_ALPHA = "message_bubble_liquid_glass_alpha"
+    const val KEY_LIQUID_GLASS_REFRACTION = "message_bubble_liquid_glass_refraction"
+    const val KEY_LIQUID_GLASS_DISPERSION = "message_bubble_liquid_glass_dispersion"
+    const val KEY_LIQUID_GLASS_CORNER = "message_bubble_liquid_glass_corner"
+    const val KEY_LIQUID_GLASS_TINT_OUTGOING = "message_bubble_liquid_glass_tint_outgoing"
+
     const val DEFAULT_ENABLE = false
     const val DEFAULT_SEPARATE_DARK_MODE = false
+
+    const val DEFAULT_LIQUID_GLASS_ENABLE = false
+    const val DEFAULT_LIQUID_GLASS_BLUR_ENABLE = true
+    const val DEFAULT_LIQUID_GLASS_BLUR = 6
+    const val DEFAULT_LIQUID_GLASS_ALPHA = 28
+    const val DEFAULT_LIQUID_GLASS_REFRACTION = 12
+    const val DEFAULT_LIQUID_GLASS_DISPERSION = false
+    const val DEFAULT_LIQUID_GLASS_CORNER = 22
+    const val DEFAULT_LIQUID_GLASS_TINT_OUTGOING = true
+
+    const val MIN_BLUR = 0
+    const val MAX_BLUR = 40
+    const val MIN_ALPHA = 0
+    const val MAX_ALPHA = 100
+    const val MIN_REFRACTION = 0
+    const val MAX_REFRACTION = 36
+    const val MIN_CORNER = 8
+    const val MAX_CORNER = 32
+
+    fun normalizeBlur(value: Int): Int = value.coerceIn(MIN_BLUR, MAX_BLUR)
+    fun normalizeAlpha(value: Int): Int = value.coerceIn(MIN_ALPHA, MAX_ALPHA)
+    fun normalizeRefraction(value: Int): Int = value.coerceIn(MIN_REFRACTION, MAX_REFRACTION)
+    fun normalizeCorner(value: Int): Int = value.coerceIn(MIN_CORNER, MAX_CORNER)
+
+    internal fun readLiquidGlass(prefs: SharedPreferences): MessageBubbleLiquidGlassConfig {
+        return MessageBubbleLiquidGlassConfig(
+            enabled = prefs.getBoolean(KEY_LIQUID_GLASS_ENABLE, DEFAULT_LIQUID_GLASS_ENABLE),
+            glassEnabled = prefs.getBoolean(KEY_LIQUID_GLASS_BLUR_ENABLE, DEFAULT_LIQUID_GLASS_BLUR_ENABLE),
+            blurRadius = normalizeBlur(prefs.getInt(KEY_LIQUID_GLASS_BLUR, DEFAULT_LIQUID_GLASS_BLUR)),
+            glassAlpha = normalizeAlpha(prefs.getInt(KEY_LIQUID_GLASS_ALPHA, DEFAULT_LIQUID_GLASS_ALPHA)),
+            refraction = normalizeRefraction(prefs.getInt(KEY_LIQUID_GLASS_REFRACTION, DEFAULT_LIQUID_GLASS_REFRACTION)),
+            dispersion = prefs.getBoolean(KEY_LIQUID_GLASS_DISPERSION, DEFAULT_LIQUID_GLASS_DISPERSION),
+            cornerRadius = normalizeCorner(prefs.getInt(KEY_LIQUID_GLASS_CORNER, DEFAULT_LIQUID_GLASS_CORNER)),
+            tintOutgoing = prefs.getBoolean(KEY_LIQUID_GLASS_TINT_OUTGOING, DEFAULT_LIQUID_GLASS_TINT_OUTGOING)
+        )
+    }
+
+    fun resetLiquidGlass(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_LIQUID_GLASS_BLUR_ENABLE, DEFAULT_LIQUID_GLASS_BLUR_ENABLE)
+            .putInt(KEY_LIQUID_GLASS_BLUR, DEFAULT_LIQUID_GLASS_BLUR)
+            .putInt(KEY_LIQUID_GLASS_ALPHA, DEFAULT_LIQUID_GLASS_ALPHA)
+            .putInt(KEY_LIQUID_GLASS_REFRACTION, DEFAULT_LIQUID_GLASS_REFRACTION)
+            .putBoolean(KEY_LIQUID_GLASS_DISPERSION, DEFAULT_LIQUID_GLASS_DISPERSION)
+            .putInt(KEY_LIQUID_GLASS_CORNER, DEFAULT_LIQUID_GLASS_CORNER)
+            .putBoolean(KEY_LIQUID_GLASS_TINT_OUTGOING, DEFAULT_LIQUID_GLASS_TINT_OUTGOING)
+            .apply()
+    }
 }
 
 enum class MessageBubbleSlot(

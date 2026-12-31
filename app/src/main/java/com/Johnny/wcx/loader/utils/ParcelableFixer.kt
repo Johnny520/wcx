@@ -2,7 +2,7 @@ package com.Johnny.wcx.loader.utils
 
 import android.content.Intent
 import android.os.Bundle
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.hookDirectly

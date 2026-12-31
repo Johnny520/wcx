@@ -62,7 +62,7 @@ import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.hookBeforeDirectly
 import com.Johnny.wcx.utils.android.getTopMostActivity

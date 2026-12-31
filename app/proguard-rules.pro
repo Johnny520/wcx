@@ -142,3 +142,13 @@
     java.lang.String m;
     java.lang.String d;
 }
+
+# 模块「已适配微信版本」通过反射读 WeChatVersions 的 MM_* 常量，R8 内联后会删字段导致显示不可用
+-keep class com.Johnny.wcx.constants.WeChatVersions { *; }
+
+# libxposed API 102 必需规则（官方 README）：R8 混淆入口类后同步改写 java_init.list
+-dontwarn io.github.libxposed.annotation.**
+-adaptresourcefilecontents META-INF/xposed/java_init.list
+-keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {
+    public <init>();
+}

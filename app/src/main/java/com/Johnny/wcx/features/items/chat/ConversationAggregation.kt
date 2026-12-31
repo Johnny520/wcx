@@ -47,7 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import de.robv.android.xposed.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XC_MethodHook
 import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.conversation.BaseConversationUI
 import com.tencent.mm.ui.conversation.ConvBoxServiceConversationUI
@@ -860,8 +860,8 @@ object ConversationAggregation : ClickableFeature(),
                     disableMemberTransition(param.thisObject as? Activity ?: return)
                 }
             }
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard)
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard)
+            com.Johnny.wcx.loader.compat.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard)
+            com.Johnny.wcx.loader.compat.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard)
             WeLogger.i(TAG, "activity transition guard installed")
         }.onFailure { WeLogger.w(TAG, "activity transition guard failed", it) }
 
@@ -1766,7 +1766,12 @@ object ConversationAggregation : ClickableFeature(),
         // BaseFeature.enable() 会导致 unhookAll()，把「对话归拢」剩下几十个 hook 一起摘掉，
         // 表现就是自检「Hook 未安装」+ 盒子空列表。这里逐个候选自筛后再挂，失败只跳过。
         var hookedCount = 0
-        methodTextViewSetText.candidateMethods().forEach { m ->
+        // candidates 只在本次进程跑过 DexKit find() 后才有值；走缓存重启时为空，
+        // 回退到 delegate.method，否则全局 setText 染色 hook 装不上。
+        val setTextTargets = runCatching { methodTextViewSetText.candidateMethods() }
+            .getOrDefault(emptyList())
+            .ifEmpty { runCatching { listOf(methodTextViewSetText.method) }.getOrDefault(emptyList()) }
+        setTextTargets.forEach { m ->
             if (java.lang.reflect.Modifier.isAbstract(m.modifiers) ||
                 java.lang.reflect.Modifier.isNative(m.modifiers) ||
                 m.declaringClass.isInterface

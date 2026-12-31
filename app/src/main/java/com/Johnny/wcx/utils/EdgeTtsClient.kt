@@ -14,7 +14,6 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,9 +40,8 @@ object EdgeTtsClient : AutoCloseable {
     private const val TAG = "EdgeTTS"
     private const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 
-    // FIXME: remember to bump this version
-    // 需要和 Edge 浏览器版本保持接近, edge-tts 原库会跟着 Chromium 版本定期更新, 过期太久可能导致服务端返回 403
-    private const val CHROMIUM_FULL_VERSION = "150.0.4078.48"
+    // 与 edge-tts 7.4.3 对齐: 微软服务端要求 Sec-MS-GEC-Version=2-<Chromium>, v1 token 会返回 403
+    private const val CHROMIUM_FULL_VERSION = "143.0.3650.75"
 
     private const val WSS_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
     private const val ORIGIN = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
@@ -53,15 +51,8 @@ object EdgeTtsClient : AutoCloseable {
         "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list" +
                 "?trustedclienttoken=$TRUSTED_CLIENT_TOKEN"
 
-    // Windows 文件时间纪元 (1601-01-01) 相对 Unix 纪元 (1970-01-01) 的秒数偏移
-    private const val WIN_EPOCH_SECONDS = 11_644_473_600L
-
     // 单次请求 SSML 文本内容的最大字节数 (原库常量), 超过则分片。
     private const val MAX_CHUNK_BYTES = 4096
-
-    // 本地时钟相对服务器的偏差 (秒), 由 403 处理逻辑累加校正。原库 DRM.clock_skew_seconds。
-    @Volatile
-    private var clockSkewSeconds: Double = 0.0
 
     private val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" +
             " (KHTML, like Gecko) Chrome/${CHROMIUM_FULL_VERSION.substringBefore('.')}.0.0.0" +
@@ -121,17 +112,19 @@ object EdgeTtsClient : AutoCloseable {
         pitch: String,
         output: java.io.OutputStream,
     ): Boolean {
-        return try {
-            streamChunk(chunkText, voice, rate, volume, pitch, output)
-        } catch (e: WebSocketException) {
-            // Ktor 在握手响应非 101 时抛 WebSocketException, message 形如
-            // "Handshake exception, expected status code 101 but was 403"。
-            // 这里只对 403 做时钟校正重试, 其它情况原样抛出。
-            if (!e.isHandshake403()) throw e
-            WeLogger.w(TAG, "WebSocket handshake returned 403; correcting clock skew and retrying", e)
-            correctClockSkewFromServer()
-            streamChunk(chunkText, voice, rate, volume, pitch, output)
+        for (attempt in 0 until 3) {
+            try {
+                return streamChunk(chunkText, voice, rate, volume, pitch, output)
+            } catch (e: WebSocketException) {
+                // Ktor 在握手响应非 101 时抛 WebSocketException, message 形如
+                // "Handshake exception, expected status code 101 but was 403"。
+                if (!e.isHandshake403() || attempt == 2) throw e
+                WeLogger.w(TAG, "WebSocket handshake returned 403; correcting clock skew and retrying", e)
+                runCatching { correctClockSkewFromServer() }
+                    .onFailure { WeLogger.w(TAG, "correctClockSkewFromServer failed", it) }
+            }
         }
+        return false
     }
 
     /** 建立一次 WebSocket 连接, 发送配置 + SSML, 把音频帧写入 output。返回是否收到音频。 */
@@ -149,7 +142,7 @@ object EdgeTtsClient : AutoCloseable {
                 "?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
                 "&ConnectionId=$connectionId" +
                 "&Sec-MS-GEC=${generateSecMsGec()}" +
-                "&Sec-MS-GEC-Version=1-$CHROMIUM_FULL_VERSION"
+                "&Sec-MS-GEC-Version=2-$CHROMIUM_FULL_VERSION"
 
         var audioReceived = false
         httpClient.webSocket(
@@ -214,8 +207,9 @@ object EdgeTtsClient : AutoCloseable {
             ?: throw IllegalStateException("服务器响应缺少 Date 头, 无法校正时钟偏差")
         val serverEpochSeconds = parseRfc1123Date(serverDate)
             ?: throw IllegalStateException("无法解析服务器 Date 头: $serverDate")
-        val clientEpochSeconds = System.currentTimeMillis() / 1000.0 + clockSkewSeconds
-        clockSkewSeconds += serverEpochSeconds - clientEpochSeconds
+        val skew = EdgeTtsDrm.getClockSkewSeconds()
+        val clientEpochSeconds = System.currentTimeMillis() / 1000.0 + skew
+        EdgeTtsDrm.setClockSkewSeconds(skew + serverEpochSeconds - clientEpochSeconds)
         WeLogger.i(TAG, "clock skew corrected")
     }
 
@@ -228,16 +222,8 @@ object EdgeTtsClient : AutoCloseable {
         null
     }
 
-    /** 复刻 edge-tts 的 drm.py: DRM.generate_sec_ms_gec(), 带时钟偏差校正。 */
-    private fun generateSecMsGec(): String {
-        // 秒级 Unix 时间 + 时钟偏差, 再切到 Windows 文件时间纪元。
-        var ticks = (System.currentTimeMillis() / 1000.0 + clockSkewSeconds).toLong() + WIN_EPOCH_SECONDS
-        ticks -= ticks % 300 // 向下取整到最近的 5 分钟
-        val windowsTicks = ticks * 10_000_000L // 秒 -> 100ns (Windows 文件时间单位)
-        val toHash = "$windowsTicks$TRUSTED_CLIENT_TOKEN"
-        val digest = MessageDigest.getInstance("SHA-256").digest(toHash.toByteArray(Charsets.US_ASCII))
-        return digest.joinToString("") { "%02X".format(it) }
-    }
+    /** Sec-MS-GEC v2 (自定义 SHA-256 + CS64), 与 edge-tts 7.4.3 drm.py 完全一致。 */
+    private fun generateSecMsGec(): String = EdgeTtsDrm.generateSecMsGec()
 
     private fun generateMuid(): String {
         val bytes = ByteArray(16)

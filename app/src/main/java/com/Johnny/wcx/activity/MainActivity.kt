@@ -800,30 +800,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun getAdaptedWeChatVersions(): String {
-        return try {
-            val versions = WeChatVersions::class.java.declaredFields
-                .mapNotNull { field ->
-                    val name = field.name
-                    if (name.startsWith("MM_")) {
-                        val parts = name.removePrefix("MM_").split("_")
-                        if (parts.size >= 3) {
-                            "${parts[0]}.${parts[1]}.${parts[2]}"
-                        } else null
-                    } else null
-                }
-                .sortedWith(compareBy(
-                    { it.split(".").getOrNull(0)?.toIntOrNull() ?: 0 },
-                    { it.split(".").getOrNull(1)?.toIntOrNull() ?: 0 },
-                    { it.split(".").getOrNull(2)?.toIntOrNull() ?: 0 }
-                ))
-            if (versions.isNotEmpty()) {
-                "版本识别已加入 8.0.79（versionCode 3200）；功能兼容性尚未逐项验证"
-            } else {
-                "版本适配信息不可用；请以实际功能测试结果为准"
-            }
-        } catch (e: Exception) {
-            "版本适配信息不可用；请以实际功能测试结果为准"
-        }
+        // 只展示实际适配的版本范围；不要用 MM_ 常量列表推导——那里面还有 8.0.43 这类
+        // 仅用于版本识别的历史版本号，会被误显示成「已适配」。
+        return "${WeChatVersions.ADAPTED_RECOMMENDED_RANGE}（推荐）· " +
+            "${WeChatVersions.ADAPTED_MAINTENANCE_RANGE}（维护中）"
     }
 
     @Composable

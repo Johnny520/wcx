@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -32,7 +31,7 @@ import com.composables.icons.materialsymbols.outlined.Send
 import com.Johnny.wcx.features.items.chat.EDGE_TTS_VOICES
 import com.Johnny.wcx.features.items.chat.panel.CloneVoice
 
-internal enum class TtsMode { SYSTEM, EDGE, CLONE }
+internal enum class TtsMode { SYSTEM, EDGE, CLONE, ONLINE }
 
 @Composable
 internal fun TtsContent(
@@ -49,19 +48,21 @@ internal fun TtsContent(
     onPreviewConverted: () -> Unit,
     onSendConverted: () -> Unit,
     onSynthesize: () -> Unit,
+    studioContent: @Composable () -> Unit,
 ) {
+    if (mode == TtsMode.ONLINE) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TtsModeSelector(mode = mode, onModeChange = onModeChange)
+            studioContent()
+        }
+        return
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM) { onModeChange(TtsMode.SYSTEM) } }
-                item { TtsModeOption("Edge TTS", mode == TtsMode.EDGE) { onModeChange(TtsMode.EDGE) } }
-                item { TtsModeOption("克隆语音", mode == TtsMode.CLONE) { onModeChange(TtsMode.CLONE) } }
-            }
-        }
+        item { TtsModeSelector(mode = mode, onModeChange = onModeChange) }
         item {
             OutlinedTextField(
                 value = text,
@@ -137,8 +138,33 @@ internal fun TtsContent(
 }
 
 @Composable
-private fun TtsModeOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(onClick = onClick)) {
+private fun TtsModeSelector(
+    mode: TtsMode,
+    onModeChange: (TtsMode) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TtsModeOption("系统 TTS", mode == TtsMode.SYSTEM, Modifier.weight(1f)) { onModeChange(TtsMode.SYSTEM) }
+            TtsModeOption("Edge TTS", mode == TtsMode.EDGE, Modifier.weight(1f)) { onModeChange(TtsMode.EDGE) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TtsModeOption("克隆语音", mode == TtsMode.CLONE, Modifier.weight(1f)) { onModeChange(TtsMode.CLONE) }
+            TtsModeOption("悟声", mode == TtsMode.ONLINE, Modifier.weight(1f)) { onModeChange(TtsMode.ONLINE) }
+        }
+    }
+}
+
+@Composable
+private fun TtsModeOption(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
         RadioButton(selected, onClick)
         Text(label)
     }

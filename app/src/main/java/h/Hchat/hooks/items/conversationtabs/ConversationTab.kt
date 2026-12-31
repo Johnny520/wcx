@@ -2,8 +2,12 @@ package h.Hchat.hooks.items.conversationtabs
 
 /** Immutable configuration; compiled once when the selected tab or settings change. */
 enum class ConversationTabKind(val title: String, val defaultIcon: String) {
-    ALL("全部", "💬"), UNREAD("未读", "🔔"), GROUP("群聊", "👥"),
-    PRIVATE("私聊", "👤"), OFFICIAL("公众号", "📰"), CUSTOM("自定义", "⭐")
+    ALL("全部", ConversationTabIcons.KEY_ALL),
+    UNREAD("未读", ConversationTabIcons.KEY_UNREAD),
+    GROUP("群聊", ConversationTabIcons.KEY_GROUP),
+    PRIVATE("私聊", ConversationTabIcons.KEY_PRIVATE),
+    OFFICIAL("公众号", ConversationTabIcons.KEY_OFFICIAL),
+    CUSTOM("自定义", ConversationTabIcons.KEY_STAR)
 }
 
 enum class ConversationTabDisplay(val title: String) {
@@ -22,6 +26,7 @@ data class ConversationTab(
 
 data class ConversationTabsConfig(
     val enabled: Boolean = false,
+    val showUnreadBadges: Boolean = true,
     val tabs: List<ConversationTab> = defaults()
 ) {
     companion object {

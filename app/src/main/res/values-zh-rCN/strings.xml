@@ -511,7 +511,7 @@
     <string name="feature_apply_global_background_name">应用全局背景</string>
     <string name="feature_apply_global_background_description">将微信背景全局替换为图片</string>
     <string name="feature_beautify_activity_transition_animation_name">美化活动过渡动画</string>
-    <string name="feature_beautify_activity_transition_animation_description">将部分活动过渡动画替换为默认过渡或元素级共享动画 (没做完)</string>
+    <string name="feature_beautify_activity_transition_animation_description">将部分活动过渡动画替换为元素级共享过渡动画</string>
     <string name="feature_beautify_conversation_list_name">美化对话列表</string>
     <string name="feature_beautify_conversation_list_description">为主页会话列表提供卡片布局、未读突出和分隔线设置</string>
     <string name="feature_beautify_view_press_effect_name">美化组件按下效果</string>

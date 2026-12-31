@@ -41,10 +41,8 @@ internal class LinkParseSettings(context: Context) {
         outgoing: Boolean,
         atMe: Boolean
     ): Boolean {
-        if (!enabled() || !enabled(platform)) return false
-        if (outgoing) return true
-        if (talker.isBlank() || talker !in allowedTalkers()) return false
-        return !group || !groupAtMeOnly() || atMe
+        // 自动解析只处理自己发送的消息；别人发的消息走长按菜单「解析」手动触发
+        return outgoing && enabled() && enabled(platform)
     }
 
     companion object {

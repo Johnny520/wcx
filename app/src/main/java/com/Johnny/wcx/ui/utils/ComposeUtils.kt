@@ -25,6 +25,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.Johnny.wcx.ui.utils.theme.ModuleTheme
+import com.Johnny.wcx.utils.fix.ResourceFallbackGuard
 
 // useful for showing a compose dialog in non-compose context,
 // or when you don't want to manage the state for a dialog inside a composable
@@ -84,8 +85,15 @@ fun showComposeDialog(
         )
 
         window!!.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-        setOnDismissListener { lifecycleOwner.onDestroy() }
-        show()
+        setOnDismissListener {
+            lifecycleOwner.onDestroy()
+            ResourceFallbackGuard.composeUiExit()
+        }
+        ResourceFallbackGuard.composeUiEnter()
+        runCatching { show() }.onFailure { e ->
+            ResourceFallbackGuard.composeUiExit()
+            throw e
+        }
     }
 }
 

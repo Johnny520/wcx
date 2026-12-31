@@ -38,7 +38,7 @@ object AutoDndAfterJoinGroup : SwitchFeature(), IResolveDex {
 
     private val methodSyncChatroomMembers by dexMethod()
     private val stateLock = Any()
-    private val snapshots = IdentityHashMap<de.robv.android.xposed.XC_MethodHook.MethodHookParam, SyncSnapshot>()
+    private val snapshots = IdentityHashMap<com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam, SyncSnapshot>()
     private val dedupKeys = LinkedHashMap<String, Unit>(MAX_DEDUP_KEYS, 0.75f, true)
     private var observedSelfWxId: String? = null
     private var scope = newScope()
@@ -85,8 +85,8 @@ object AutoDndAfterJoinGroup : SwitchFeature(), IResolveDex {
     override fun onEnable() {
         if (!scope.coroutineContext[Job]!!.isActive) scope = newScope()
 
-        registerUnhook(methodSyncChatroomMembers.method.hookDirectly(object : de.robv.android.xposed.XC_MethodHook() {
-            override fun beforeHookedMethod(param: de.robv.android.xposed.XC_MethodHook.MethodHookParam) {
+        registerUnhook(methodSyncChatroomMembers.method.hookDirectly(object : com.Johnny.wcx.loader.compat.XC_MethodHook() {
+            override fun beforeHookedMethod(param: com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam) {
                 val roomId = param.args[0] as String
                 if (!roomId.isSupportedChatroomId()) return
 
@@ -104,7 +104,7 @@ object AutoDndAfterJoinGroup : SwitchFeature(), IResolveDex {
                 }
             }
 
-            override fun afterHookedMethod(param: de.robv.android.xposed.XC_MethodHook.MethodHookParam) {
+            override fun afterHookedMethod(param: com.Johnny.wcx.loader.compat.XC_MethodHook.MethodHookParam) {
                 val selfWxId = WeApi.selfWxId
                 val snapshot = synchronized(stateLock) {
                     val pendingSnapshot = snapshots.remove(param) ?: return

@@ -263,11 +263,59 @@ object QuickBackToBottom : SwitchFeature(), IResolveDex {
         bubble.layoutParams = lp
     }
 
-    /** 距最新消息还剩多少像素可滚。RecyclerView 桩 (HOST. 前缀) 直接提供这三个公开方法。 */
+    private class ScrollMetrics(
+        val range: java.lang.reflect.Method,
+        val offset: java.lang.reflect.Method,
+        val extent: java.lang.reflect.Method
+    )
+
+    private val scrollMetricsCache = java.util.concurrent.ConcurrentHashMap<Class<*>, ScrollMetrics>()
+
+    /**
+     * View 的 computeVerticalScroll* 是 protected，不能在模块包内直接调用；
+     * 且模块自带一份 androidx.recyclerview，与宿主那份未必是同一个类，`as? RecyclerView` 会静默失败。
+     * 这里按宿主真实类反射查找并缓存三个 protected 方法，兼容不同类加载器。
+     */
+    private fun scrollMetrics(recycler: ChattingRecyclerView): ScrollMetrics? {
+        val cls = recycler.javaClass
+        scrollMetricsCache[cls]?.let { return it }
+        fun find(name: String): java.lang.reflect.Method? {
+            var current: Class<*>? = cls
+            while (current != null) {
+                val method = runCatching { current.getDeclaredMethod(name) }.getOrNull()
+                if (method != null) return method
+                current = current.superclass
+            }
+            return null
+        }
+        val metrics = runCatching {
+            val range = find("computeVerticalScrollRange") ?: return null
+            val offset = find("computeVerticalScrollOffset") ?: return null
+            val extent = find("computeVerticalScrollExtent") ?: return null
+            range.isAccessible = true
+            offset.isAccessible = true
+            extent.isAccessible = true
+            ScrollMetrics(range, offset, extent)
+        }.getOrNull() ?: return null
+        scrollMetricsCache[cls] = metrics
+        return metrics
+    }
+
+    /** 距最新消息还剩多少像素可滚。读不到按「已贴底」处理（不显示气泡）。 */
     private fun distanceToBottom(recycler: ChattingRecyclerView): Int {
-        val rv = recycler as? androidx.recyclerview.widget.RecyclerView ?: return 0
-        return (rv.computeVerticalScrollRange() - rv.computeVerticalScrollOffset() -
-            rv.computeVerticalScrollExtent()).coerceAtLeast(0)
+        val metrics = scrollMetrics(recycler) ?: run {
+            WeLogger.d(TAG, "读取滚动位置失败（${recycler.javaClass.simpleName}），气泡按贴底处理")
+            return 0
+        }
+        return runCatching {
+            val range = metrics.range.invoke(recycler) as? Int ?: return 0
+            val offset = metrics.offset.invoke(recycler) as? Int ?: return 0
+            val extent = metrics.extent.invoke(recycler) as? Int ?: return 0
+            (range - offset - extent).coerceAtLeast(0)
+        }.getOrElse {
+            WeLogger.d(TAG, "读取滚动位置失败（${it.javaClass.simpleName}），气泡按贴底处理")
+            0
+        }
     }
 
     /**

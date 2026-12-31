@@ -858,7 +858,7 @@ private fun ReadyBlock(
             title = "智能建议",
             checked = profile.smartSuggest,
             onCheckedChange = onToggleSuggest,
-            subtitle = "在聊天页双击屏幕，给出解读与三条可发回复",
+            subtitle = "在聊天页三击屏幕，给出解读与三条可发回复（私聊/群聊）",
             showDivider = false,
         )
     }

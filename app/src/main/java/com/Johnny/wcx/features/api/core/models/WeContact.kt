@@ -5,6 +5,8 @@ interface IWeContact {
     val nickname: String
     val displayName: String
     val avatarUrl: String
+    /** 备注名（好友备注 / 群备注，公众号等没有备注的实现返回空串）。 */
+    val remarkName: String get() = ""
 }
 
 // 基础用户信息模型
@@ -12,7 +14,7 @@ data class WeContact(
     override val wxId: String,
     override val nickname: String,
     val customWxId: String,
-    val remarkName: String,
+    override val remarkName: String,
     val initialNickname: String,
     val nicknamePinyin: String,
     override val avatarUrl: String,
@@ -29,10 +31,11 @@ data class WeGroup(
     override val nickname: String,
     val nicknameShortPinyin: String,
     val nicknamePinyin: String,
-    override val avatarUrl: String
+    override val avatarUrl: String,
+    override val remarkName: String = ""
 ) : IWeContact {
     override val displayName: String
-        get() = nickname
+        get() = if (remarkName.isNotBlank()) "$remarkName ($nickname)" else nickname
 }
 
 // 公众号信息模型

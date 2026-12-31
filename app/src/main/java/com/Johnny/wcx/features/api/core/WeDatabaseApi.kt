@@ -232,7 +232,7 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
 
         // 基础字段 - 群聊查询常用字段
         const val GROUP_FIELDS =
-            "r.username, r.nickname, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl"
+            "r.username, r.nickname, r.conRemark, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl"
 
         // 基础字段 - 公众号查询常用字段
         const val OFFICIAL_ACCOUNT_FIELDS =
@@ -746,7 +746,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
                 nickname = row.str("nickname"),
                 nicknameShortPinyin = row.str("pyInitial"),
                 nicknamePinyin = row.str("quanPin"),
-                avatarUrl = row.str("avatarUrl")
+                avatarUrl = row.str("avatarUrl"),
+                remarkName = row.str("conRemark")
             )
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get group; wxid=$wxId", e)
@@ -800,7 +801,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
                 nickname = row.str("nickname"),
                 nicknameShortPinyin = row.str("pyInitial"),
                 nicknamePinyin = row.str("quanPin"),
-                avatarUrl = row.str("avatarUrl")
+                avatarUrl = row.str("avatarUrl"),
+                remarkName = row.str("conRemark")
             )
         }
     }

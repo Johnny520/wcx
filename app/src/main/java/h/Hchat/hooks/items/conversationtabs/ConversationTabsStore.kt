@@ -32,7 +32,13 @@ object ConversationTabsStore {
                     conversationIds = (0 until ids.length()).map { ids.optString(it) }.toSet()
                 )
             }
-            ConversationTabsConfig.normalize(ConversationTabsConfig(json.optBoolean("enabled"), tabs))
+            ConversationTabsConfig.normalize(
+                ConversationTabsConfig(
+                    enabled = json.optBoolean("enabled"),
+                    showUnreadBadges = json.optBoolean("showUnreadBadges", true),
+                    tabs = tabs
+                )
+            )
         }.getOrElse { HLog.e("[Hchat:ConversationTabs] 读取标签配置失败", it); ConversationTabsConfig() }
     }
 
@@ -48,8 +54,15 @@ object ConversationTabsStore {
                     .put("icon", tab.icon).put("iconPath", tab.iconPath).put("display", tab.display.name)
                     .put("conversations", JSONArray(tab.conversationIds.toList())))
             }
-            HchatStorage.preferences(context, PREFS_NAME).edit().putString(account,
-                JSONObject().put("version", 1).put("enabled", normalized.enabled).put("tabs", array).toString()).apply()
+            HchatStorage.preferences(context, PREFS_NAME).edit().putString(
+                account,
+                JSONObject()
+                    .put("version", 1)
+                    .put("enabled", normalized.enabled)
+                    .put("showUnreadBadges", normalized.showUnreadBadges)
+                    .put("tabs", array)
+                    .toString()
+            ).apply()
             true
         }.getOrElse { HLog.e("[Hchat:ConversationTabs] 保存标签配置失败", it); false }
     }

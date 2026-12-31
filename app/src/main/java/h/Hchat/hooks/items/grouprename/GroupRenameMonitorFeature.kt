@@ -24,6 +24,11 @@ class GroupRenameMonitorFeature : BaseFeature() {
             trackSubscription(subscription)
         }
         subscribe(Events.DexReady::class.java) {
+            // 装 Feature 时微信 API 可能还没解析（chatroomChanges 为 null），
+            // 与 GroupLeaveMonitorFeature 同款修复：DexReady 后补订一次（install 幂等）。
+            monitor.install { subscription ->
+                trackSubscription(subscription)
+            }
             monitor.preloadSnapshots()
         }
     }

@@ -19,8 +19,8 @@ import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.callbacks.XCallback
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XCallback
 import com.Johnny.wcx.R
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events

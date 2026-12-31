@@ -1,15 +1,15 @@
 package h.Hchat.hooks.items.hotupdate
 
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
-import org.luckypray.dexkit.DexKitBridge
+import h.Hchat.dexkit.DexKitQueryBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
@@ -26,7 +26,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
     override fun onFeatureInstall(context: FeatureContext) {
         if (!isEnabled(context.hostContext())) return
-        install(context.hostContext(), context.hostClassLoader(), context.dexKitBridge())
+        install(context.hostContext(), context.hostClassLoader(), DexKitQueryBridge.from(context.dexKitBridge()))
     }
 
     companion object {
@@ -62,7 +62,7 @@ class DisableHotUpdateFeature : BaseFeature() {
         }
 
         @JvmStatic
-        fun install(context: Context?, classLoader: ClassLoader?, dexKit: DexKitBridge?) {
+        fun install(context: Context?, classLoader: ClassLoader?, dexKit: DexKitQueryBridge?) {
             if (context == null || classLoader == null || dexKit == null) return
             if (!isEnabled(context)) return
             installEarly(context, classLoader)
@@ -158,7 +158,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
         private fun hookManualUpdater(
             classLoader: ClassLoader,
-            dexKit: DexKitBridge,
+            dexKit: DexKitQueryBridge,
             cache: android.content.SharedPreferences,
             runtimeKey: String
         ) {
@@ -180,7 +180,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
         private fun hookSyncResponseConsumer(
             classLoader: ClassLoader,
-            dexKit: DexKitBridge,
+            dexKit: DexKitQueryBridge,
             cache: android.content.SharedPreferences,
             runtimeKey: String
         ) {
@@ -232,7 +232,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
         private fun hookUpgradeResponse(
             classLoader: ClassLoader,
-            dexKit: DexKitBridge,
+            dexKit: DexKitQueryBridge,
             cache: android.content.SharedPreferences,
             runtimeKey: String
         ) {
@@ -268,7 +268,7 @@ class DisableHotUpdateFeature : BaseFeature() {
 
         private fun findManualUpdaterMethod(
             classLoader: ClassLoader,
-            dexKit: DexKitBridge,
+            dexKit: DexKitQueryBridge,
             cache: android.content.SharedPreferences,
             runtimeKey: String
         ): Method? {

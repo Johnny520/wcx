@@ -2,6 +2,7 @@ package com.Johnny.wcx.features.hchat
 
 import android.content.Context
 import com.Johnny.wcx.constants.PackageNames
+import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.reflection.ClassLoaders
 import h.Hchat.dexkit.DexBridgeHolder
@@ -11,15 +12,24 @@ import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.Feature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.api.core.WechatApiFeature
+import h.Hchat.hooks.items.emojilimit.EmojiCollectionLimitFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
 import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
+import h.Hchat.hooks.items.payment.gift.AutoGiftFeature
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
+import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
+import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.linkparse.LinkParseFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
 import h.Hchat.ui.UIRegistry
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import com.Johnny.wcx.loader.compat.XC_LoadPackage
+import h.Hchat.dexkit.DexKitQueryBridge
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.DexKitCacheBridge
 
 /**
  * WCX 侧的 Hchat 脚本子系统引导。
@@ -79,13 +89,29 @@ object HchatBootstrap {
                         val hostClassLoader = hostContext.classLoader
                         // WCX 的 libxposed 加载链没有 LoadPackageParam；api-82 jar 里该类构造器均不可用
                         // （无参与 (String) 都不存在）。优先取 legacy 入口缓存的真实 lpparam，
-                        // 取不到就传 null（hchat 内仅 LegacyChatInputFeature 用到，且不安装）。
+                        // 取不到就传 null（LegacyChatInputFeature 已改为不依赖 lpparam）。
+                        // standard(API 102) flavor 不含 xp51 legacy 入口，用反射探测，
+                        // 仅在 legacy flavor 存在该类时转换真实 lpparam，standard 直接降级为 null。
                         val lpparam = runCatching {
-                            com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry.getLoadPackageParam()
+                            val entry = Class.forName("com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry")
+                            val legacy = entry.getMethod("getLoadPackageParam").invoke(null) ?: return@runCatching null
+                            fun legacyField(name: String): Any? =
+                                runCatching { legacy.javaClass.getField(name).get(legacy) }.getOrNull()
+                            com.Johnny.wcx.loader.compat.XC_LoadPackage.LoadPackageParam().apply {
+                                packageName = legacyField("packageName") as? String ?: ""
+                                processName = legacyField("processName") as? String ?: ""
+                                classLoader = legacyField("classLoader") as? ClassLoader
+                                appInfo = legacyField("appInfo") as? android.content.pm.ApplicationInfo
+                                isFirstApplication = (legacyField("isFirstApplication") as? Boolean) == true
+                            }
                         }.getOrNull()
+                        // DexFinder / DexBridgeHolder 走官方空闲回收托管（30 秒空闲释放 native 资源）
+                        DexKitCacheBridge.idleTimeoutMillis = 30_000L
+                        val queryBridge = DexKitQueryBridge("wcx-boot:" + apkPath.hashCode(), apkPath)
+                        val finder = DexFinder(queryBridge, hostClassLoader, hostContext)
+                        val bridgeHolder = DexBridgeHolder(queryBridge, finder, hostClassLoader, apkPath)
+                        // FeatureContext 仍保留标准桥，供各 Feature 安装期一次性查询
                         val dexKit = DexKitBridge.create(apkPath)
-                        val finder = DexFinder(dexKit, hostClassLoader, hostContext)
-                        val bridgeHolder = DexBridgeHolder(dexKit, finder, hostClassLoader, apkPath)
                         val context = FeatureContext(
                             hostContext,
                             moduleContext,
@@ -105,6 +131,14 @@ object HchatBootstrap {
                         // 它自己的开关在设置页里（GroupLeaveMonitorSettings.KEY_ENABLE，默认关），
                         // 这里只负责把 Feature 装上，不改变默认行为。
                         // GroupRenameMonitorFeature = 群名称变更监控（同上，默认关）。
+                        // 上游 MiuiX 液态玻璃增强（默认全关，与 WCX 自研悬浮顶栏/底栏二选一）
+                        val glassFeatures = buildList {
+                            if (WePrefs.getBoolOrDef("glass_top_bar_enable", false)) add(FloatingChatTopBarFeature())
+                            if (WePrefs.getBoolOrDef("glass_bottom_bar_enable", false)) add(FloatingChatFooterFeature())
+                            if (WePrefs.getBoolOrDef("glass_quick_toolbar_enable", false)) add(QuickToolbarFeature())
+                        }
+                        val giftFeature = if (WePrefs.getBoolOrDef("auto_gift_enable", false))
+                            listOf(AutoGiftFeature()) else emptyList()
                         val features = listOf(
                             WechatApiFeature(),
                             ScriptPluginFeature(),
@@ -114,9 +148,15 @@ object HchatBootstrap {
                             //（多模板/按群绑定/关键词/避让时段/通知/祝福/自动回复），
                             // 引擎开关由模板页「自动抢红包」控制（hb_auto_enable，默认关）。
                             AutoRedPacketFeature(),
+                            // 微信 8.0.80/8.0.81：恢复旧版聊天输入框、表情收藏上限 5000（开关在设置页，默认关）
+                            LegacyChatInputFeature(),
+                            EmojiCollectionLimitFeature(),
+                            // 抖音/小红书链接解析（总开关默认关，设置入口在「实验室功能」）
+                            LinkParseFeature(),
                         )
-                        val initialized = ArrayList<Feature>(features.size)
-                        for (feature in features) {
+                        val allFeatures = features + glassFeatures + giftFeature
+                        val initialized = ArrayList<Feature>(allFeatures.size)
+                        for (feature in allFeatures) {
                             try {
                                 feature.onInit(context)
                                 initialized.add(feature)

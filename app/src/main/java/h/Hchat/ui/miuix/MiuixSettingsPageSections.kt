@@ -15,6 +15,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.media.RingtoneManager
 import android.media.ThumbnailUtils
 import android.os.Build
@@ -129,6 +130,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateListOf
@@ -468,8 +470,8 @@ import h.Hchat.ui.FeatureSettingsProvider
 import h.Hchat.ui.UIRegistry
 import h.Hchat.utils.KavaReflector
 import h.Hchat.utils.KeywordReplacementRule
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
@@ -1730,33 +1732,16 @@ internal fun GameEmojiMiuixPage(
     provider: FeatureSettingsProvider,
     onBack: () -> Unit
 ) {
-    val sp = remember { HchatStorage.preferences(context, GameEmojiSettings.PREFS_NAME) }
-    var fixedResult by remember {
-        mutableStateOf(
-            sp.getBoolean(
-                GameEmojiSettings.KEY_FIXED_RESULT,
-                GameEmojiSettings.DEFAULT_FIXED_RESULT
-            )
-        )
-    }
-    var pickBeforeSend by remember {
-        mutableStateOf(
-            sp.getBoolean(
-                GameEmojiSettings.KEY_PICK_BEFORE_SEND,
-                GameEmojiSettings.DEFAULT_PICK_BEFORE_SEND
-            )
-        )
-    }
-    var diceResult by remember {
-        mutableStateOf(
-            sp.getInt(GameEmojiSettings.KEY_DICE_RESULT, GameEmojiSettings.DEFAULT_DICE_RESULT)
-                .coerceIn(1, 6)
-        )
-    }
-    var rpsResult by remember {
-        mutableStateOf(
-            sp.getInt(GameEmojiSettings.KEY_RPS_RESULT, GameEmojiSettings.DEFAULT_RPS_RESULT)
-                .coerceIn(GameEmojiSettings.RPS_SCISSORS, GameEmojiSettings.RPS_PAPER)
+    val sp = remember(context) { HchatStorage.preferences(context, GameEmojiSettings.PREFS_NAME) }
+    var mode by remember(context) { mutableStateOf(GameEmojiSettings.mode(context)) }
+    var diceResult by remember(context) { mutableStateOf(GameEmojiSettings.diceResult(context)) }
+    var rpsResult by remember(context) { mutableStateOf(GameEmojiSettings.rpsResult(context)) }
+    val modes = remember {
+        listOf(
+            OptionItem("关闭", GameEmojiSettings.MODE_OFF, "使用微信默认的随机结果"),
+            OptionItem("使用固定结果", GameEmojiSettings.MODE_FIXED, "点按发送下方设置的结果"),
+            OptionItem("点按选择", GameEmojiSettings.MODE_TAP, "点按骰子或猜拳，选择本次结果"),
+            OptionItem("长按选择", GameEmojiSettings.MODE_LONG_PRESS, "点按随机发送，长按选择本次结果")
         )
     }
     val listState = rememberLazyListState()
@@ -1776,45 +1761,21 @@ internal fun GameEmojiMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "发送方式") }
             item {
                 SettingsCard {
-                    SwitchRow(
-                        checked = fixedResult,
-                        title = "使用固定结果",
-                        summary = "直接发送下方设置的骰子点数或猜拳结果",
-                        onCheckedChange = { checked ->
-                            fixedResult = checked
-                            if (checked) pickBeforeSend = false
-                            sp.edit()
-                                .putBoolean(GameEmojiSettings.KEY_FIXED_RESULT, checked)
-                                .putBoolean(
-                                    GameEmojiSettings.KEY_PICK_BEFORE_SEND,
-                                    if (checked) false else pickBeforeSend
-                                )
-                                .apply()
-                        }
-                    )
-                    InsetDivider()
-                    SwitchRow(
-                        checked = pickBeforeSend,
-                        title = "发送时选择",
-                        summary = "每次发送骰子或猜拳前弹出结果选择",
-                        onCheckedChange = { checked ->
-                            pickBeforeSend = checked
-                            if (checked) fixedResult = false
-                            sp.edit()
-                                .putBoolean(GameEmojiSettings.KEY_PICK_BEFORE_SEND, checked)
-                                .putBoolean(
-                                    GameEmojiSettings.KEY_FIXED_RESULT,
-                                    if (checked) false else fixedResult
-                                )
-                                .apply()
+                    PopupOptionRow(
+                        title = "发送方式",
+                        summary = modes.first { it.value == mode }.summary,
+                        options = modes,
+                        currentValue = mode,
+                        onValueChanged = { value ->
+                            mode = value
+                            sp.edit().putInt(GameEmojiSettings.KEY_MODE, value).apply()
                         }
                     )
                 }
             }
-            if (fixedResult) {
+            if (mode == GameEmojiSettings.MODE_FIXED) {
                 item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "固定结果") }
                 item {
                     SettingsCard {
@@ -1936,6 +1897,16 @@ internal fun MessageBubbleMiuixPage(
     onBack: () -> Unit
 ) {
     val sp = remember { HchatStorage.preferences(context, MessageBubbleSettings.PREFS_NAME) }
+    val initialGlass = remember { MessageBubbleSettings.readLiquidGlass(sp) }
+    val glassSupported = remember { Build.VERSION.SDK_INT >= 33 }
+    var liquidGlassEnabled by remember { mutableStateOf(initialGlass.enabled) }
+    var liquidGlassBlurEnable by remember { mutableStateOf(initialGlass.glassEnabled) }
+    var liquidGlassBlur by remember { mutableStateOf(initialGlass.blurRadius) }
+    var liquidGlassAlpha by remember { mutableStateOf(initialGlass.glassAlpha) }
+    var liquidGlassRefraction by remember { mutableStateOf(initialGlass.refraction) }
+    var liquidGlassDispersion by remember { mutableStateOf(initialGlass.dispersion) }
+    var liquidGlassCorner by remember { mutableStateOf(initialGlass.cornerRadius) }
+    var liquidGlassTintOutgoing by remember { mutableStateOf(initialGlass.tintOutgoing) }
     var enabled by remember {
         mutableStateOf(sp.getBoolean(MessageBubbleSettings.KEY_ENABLE, MessageBubbleSettings.DEFAULT_ENABLE))
     }
@@ -1965,13 +1936,132 @@ internal fun MessageBubbleMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "基础") }
+            item { SmallTitle(text = "液态玻璃气泡") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = liquidGlassEnabled,
+                        title = "启用液态玻璃气泡",
+                        summary = "将普通与系统消息气泡替换为液态玻璃质感，自动透出聊天背景并适配深浅色",
+                        onCheckedChange = {
+                            liquidGlassEnabled = it
+                            sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_ENABLE, it).apply()
+                        }
+                    )
+                    if (liquidGlassEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = liquidGlassBlurEnable,
+                            title = "实时背景模糊与折射",
+                            summary = if (glassSupported) {
+                                "开启聊天壁纸模糊和边缘折射，关闭后改用半透明光泽质感"
+                            } else {
+                                "当前系统不支持 GPU 实时折射，将使用背景模糊与半透明光泽质感"
+                            },
+                            onCheckedChange = {
+                                liquidGlassBlurEnable = it
+                                sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_BLUR_ENABLE, it).apply()
+                            }
+                        )
+                        if (liquidGlassBlurEnable) {
+                            InsetDivider()
+                            LiquidGlassSliderRow(
+                                label = "模糊强度 ${liquidGlassBlur}dp",
+                                value = liquidGlassBlur,
+                                valueRange = MessageBubbleSettings.MIN_BLUR..MessageBubbleSettings.MAX_BLUR,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    liquidGlassBlur = MessageBubbleSettings.normalizeBlur(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_BLUR, liquidGlassBlur).apply()
+                                }
+                            )
+                            InsetDivider()
+                            LiquidGlassSliderRow(
+                                label = "边缘折射 ${liquidGlassRefraction}dp",
+                                value = liquidGlassRefraction,
+                                valueRange = MessageBubbleSettings.MIN_REFRACTION..MessageBubbleSettings.MAX_REFRACTION,
+                                keyPoints = listOf(0f, 9f, 18f, 27f, 36f),
+                                onValueChange = {
+                                    liquidGlassRefraction = MessageBubbleSettings.normalizeRefraction(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_REFRACTION, liquidGlassRefraction).apply()
+                                }
+                            )
+                            InsetDivider()
+                            SwitchRow(
+                                checked = liquidGlassDispersion,
+                                title = "边缘色散",
+                                summary = "给气泡玻璃边缘增加细微色散光晕，会略微增加 GPU 开销",
+                                onCheckedChange = {
+                                    liquidGlassDispersion = it
+                                    sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_DISPERSION, it).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        LiquidGlassSliderRow(
+                            label = "表面不透明度 ${liquidGlassAlpha}%",
+                            value = liquidGlassAlpha,
+                            valueRange = MessageBubbleSettings.MIN_ALPHA..MessageBubbleSettings.MAX_ALPHA,
+                            keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                            onValueChange = {
+                                liquidGlassAlpha = MessageBubbleSettings.normalizeAlpha(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_ALPHA, liquidGlassAlpha).apply()
+                            }
+                        )
+                        InsetDivider()
+                        LiquidGlassSliderRow(
+                            label = "胶囊圆角 ${liquidGlassCorner}dp",
+                            value = liquidGlassCorner,
+                            valueRange = MessageBubbleSettings.MIN_CORNER..MessageBubbleSettings.MAX_CORNER,
+                            keyPoints = listOf(8f, 14f, 22f, 28f, 32f),
+                            onValueChange = {
+                                liquidGlassCorner = MessageBubbleSettings.normalizeCorner(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(MessageBubbleSettings.KEY_LIQUID_GLASS_CORNER, liquidGlassCorner).apply()
+                            }
+                        )
+                        InsetDivider()
+                        SwitchRow(
+                            checked = liquidGlassTintOutgoing,
+                            title = "右侧气泡保留绿色色调",
+                            summary = "开启后自己发送的气泡带有清透绿玻璃光泽，关闭后为纯净冰晶质感",
+                            onCheckedChange = {
+                                liquidGlassTintOutgoing = it
+                                sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS_TINT_OUTGOING, it).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复液态玻璃默认参数",
+                            summary = "还原模糊强度、折射、透明度、圆角与色调",
+                            onClick = {
+                                MessageBubbleSettings.resetLiquidGlass(sp)
+                                liquidGlassBlurEnable = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_BLUR_ENABLE
+                                liquidGlassBlur = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_BLUR
+                                liquidGlassAlpha = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_ALPHA
+                                liquidGlassRefraction = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_REFRACTION
+                                liquidGlassDispersion = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_DISPERSION
+                                liquidGlassCorner = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_CORNER
+                                liquidGlassTintOutgoing = MessageBubbleSettings.DEFAULT_LIQUID_GLASS_TINT_OUTGOING
+                            }
+                        )
+                    }
+                }
+            }
+            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "自定义图片气泡") }
             item {
                 SettingsCard {
                     SwitchRow(
                         checked = enabled,
-                        title = "启用消息气泡",
-                        summary = "使用本地图片替换微信原生消息气泡",
+                        title = "启用自定义图片气泡",
+                        summary = "使用本地图片替换微信原生消息气泡（开启液态玻璃时仍对红包/转账生效）",
                         onCheckedChange = {
                             enabled = it
                             sp.edit().putBoolean(MessageBubbleSettings.KEY_ENABLE, it).apply()
@@ -2402,7 +2492,7 @@ internal fun HideChatAvatarMiuixPage(
                         sp,
                         HideChatAvatarSettings.KEY_HIDE_SELF,
                         "隐藏自己的头像",
-                        "在群聊和私聊中隐藏自己发送消息的头像",
+                        "隐藏自己发送消息的头像",
                         HideChatAvatarSettings.DEFAULT_HIDE_SELF
                     )
                     InsetDivider()
@@ -2410,8 +2500,28 @@ internal fun HideChatAvatarMiuixPage(
                         sp,
                         HideChatAvatarSettings.KEY_HIDE_OTHER,
                         "隐藏对方的头像",
-                        "在群聊和私聊中隐藏对方发送消息的头像",
+                        "隐藏对方发送消息的头像",
                         HideChatAvatarSettings.DEFAULT_HIDE_OTHER
+                    )
+                }
+            }
+            item { SmallTitle(text = "生效范围") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        sp,
+                        HideChatAvatarSettings.KEY_HIDE_PRIVATE,
+                        "私聊隐藏头像",
+                        "在私聊中应用上面的隐藏头像设置；关闭后私聊头像恢复显示",
+                        HideChatAvatarSettings.DEFAULT_HIDE_PRIVATE
+                    )
+                    InsetDivider()
+                    SwitchRow(
+                        sp,
+                        HideChatAvatarSettings.KEY_HIDE_GROUP,
+                        "群聊隐藏头像",
+                        "在群聊中应用上面的隐藏头像设置；关闭后群聊头像恢复显示",
+                        HideChatAvatarSettings.DEFAULT_HIDE_GROUP
                     )
                 }
             }
@@ -9323,6 +9433,7 @@ internal fun AudioTransformPreviewEditor(
     clipStartMillis: Long,
     clipEndMillis: Long,
     enabled: Boolean,
+    previewSpeed: Float? = null,
     onRangeChange: (String, Long, Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -9417,7 +9528,7 @@ internal fun AudioTransformPreviewEditor(
                             ?.coerceAtMost(duration.toLong())
                             ?: duration.toLong()
                         positionMillis = start.toInt()
-                        runCatching { preparedPlayer.seekTo(positionMillis) }
+                        if (positionMillis != 0) runCatching { preparedPlayer.seekTo(positionMillis) }
                         currentRangeChange(inputPath, start, end)
                     }
                     media.setOnCompletionListener { completed ->
@@ -9475,7 +9586,31 @@ internal fun AudioTransformPreviewEditor(
         }
     }
 
-    LaunchedEffect(enabled, player, playing, prepared, clipEnabled, clipStartMillis, clipEndMillis) {
+    fun playPreview(media: MediaPlayer) {
+        runCatching {
+            if (previewSpeed == null) {
+                media.start()
+            } else {
+                // 已准备的播放器设置非零速度就会开始播放。音调随速度变化，与生成片段一致。
+                media.playbackParams = PlaybackParams().setSpeed(previewSpeed).setPitch(previewSpeed)
+            }
+            playerError = ""
+            playing = true
+        }.onFailure { error ->
+            runCatching { media.pause() }
+            playing = false
+            playerError = if (previewSpeed == null) "当前音频无法试听" else "当前速度无法试听"
+            h.Hchat.utils.HLog.e("[Hchat:AudioTransform] 试听失败 speed=$previewSpeed", error)
+        }
+    }
+
+    LaunchedEffect(previewSpeed) {
+        if (previewSpeed == null || !enabled || !prepared || !playing) return@LaunchedEffect
+        val media = player ?: return@LaunchedEffect
+        if (runCatching { media.isPlaying }.getOrDefault(false)) playPreview(media)
+    }
+
+    LaunchedEffect(enabled, player, playing, prepared, clipEnabled, clipStartMillis, clipEndMillis, previewSpeed) {
         val media = player
         if (!enabled && media != null && playing) {
             runCatching { media.pause() }
@@ -9505,7 +9640,8 @@ internal fun AudioTransformPreviewEditor(
                 break
             }
             positionMillis = current
-            delay(80L)
+            val remainingMillis = (end - current) / (previewSpeed ?: 1f)
+            delay(remainingMillis.toLong().coerceIn(16L, 80L))
         }
     }
 
@@ -9537,9 +9673,58 @@ internal fun AudioTransformPreviewEditor(
         playerError.isNotBlank() -> playerError
         !enabled -> "处理中"
         !prepared -> "正在加载"
+        playing && previewSpeed != null -> "播放中 · ${formatVoiceSpeed(previewSpeed)}"
         playing -> "播放中"
         else -> "可试听"
     }
+    @Composable
+    fun PlayButton() {
+        val playEnabled = enabled && prepared
+        Box(
+            modifier = Modifier.size(40.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    if (playEnabled) {
+                        MiuixTheme.colorScheme.primary
+                    } else {
+                        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    }
+                )
+                .clickable(enabled = playEnabled) {
+                    val media = player ?: return@clickable
+                    if (playing) {
+                        runCatching { media.pause() }
+                        playing = false
+                    } else {
+                        val start = if (clipEnabled) {
+                            effectiveClipStart.toInt()
+                        } else {
+                            0
+                        }
+                        val end = if (clipEnabled) {
+                            effectiveClipEnd.toInt()
+                        } else {
+                            durationMillis
+                        }
+                        if (positionMillis < start || positionMillis >= end) {
+                            seekTo(start)
+                        }
+                        playPreview(media)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                imageVector = if (playing) NavIcons.Pause else NavIcons.Play,
+                contentDescription = if (playing) "暂停" else "播放",
+                colorFilter = ColorFilter.tint(
+                    if (playEnabled) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                ),
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(
@@ -9553,56 +9738,7 @@ internal fun AudioTransformPreviewEditor(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val playEnabled = enabled && prepared
-                Box(
-                    modifier = Modifier.size(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (playEnabled) {
-                                MiuixTheme.colorScheme.primary
-                            } else {
-                                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                            }
-                        )
-                        .clickable(enabled = playEnabled) {
-                            val media = player ?: return@clickable
-                            if (playing) {
-                                runCatching { media.pause() }
-                                playing = false
-                            } else {
-                                val start = if (clipEnabled) {
-                                    effectiveClipStart.toInt()
-                                } else {
-                                    0
-                                }
-                                val end = if (clipEnabled) {
-                                    effectiveClipEnd.toInt()
-                                } else {
-                                    durationMillis
-                                }
-                                if (positionMillis < start || positionMillis >= end) {
-                                    seekTo(start)
-                                }
-                                runCatching {
-                                    media.start()
-                                    playing = true
-                                }.onFailure {
-                                    playerError = "当前音频无法试听"
-                                    playing = false
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        imageVector = if (playing) NavIcons.Pause else NavIcons.Play,
-                        contentDescription = if (playing) "暂停" else "播放",
-                        colorFilter = ColorFilter.tint(
-                            if (playEnabled) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        ),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                PlayButton()
                 Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(
                         text = "${formatAudioTransformTime(positionMillis.toLong())} / " +

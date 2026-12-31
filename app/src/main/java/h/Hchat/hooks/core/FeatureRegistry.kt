@@ -11,6 +11,7 @@ import h.Hchat.hooks.items.autovieworiginal.AutoViewOriginalFeature
 import h.Hchat.hooks.items.callmedialimit.CallMediaLimitFeature
 import h.Hchat.hooks.items.callmedialimit.CallRingtoneBlockFeature
 import h.Hchat.hooks.items.chattime.ChatTimeStyleFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
 import h.Hchat.hooks.items.conversationgroup.ConversationGroupFeature
 import h.Hchat.hooks.items.conversationtabs.ConversationTabsFeature
 import h.Hchat.hooks.items.custombottombar.CustomBottomBarFeature
@@ -25,6 +26,7 @@ import h.Hchat.hooks.items.floatingshortcut.FloatingShortcutFeature
 import h.Hchat.hooks.items.forwardlimit.RemoveForwardLimitFeature
 import h.Hchat.hooks.items.gameemoji.GameEmojiFeature
 import h.Hchat.hooks.items.groupleave.GroupLeaveMonitorFeature
+import h.Hchat.hooks.items.groupmanage.GroupManagementFeature
 import h.Hchat.hooks.items.grouplabel.GroupChatLabelFeature
 import h.Hchat.hooks.items.grouplabel.QuickGroupChatLabelFeature
 import h.Hchat.hooks.items.grouprename.GroupRenameMonitorFeature
@@ -39,6 +41,7 @@ import h.Hchat.hooks.items.keepalive.WeChatKeepAliveFeature
 import h.Hchat.hooks.items.keywordnotify.KeywordNotificationFeature
 import h.Hchat.hooks.items.membertitle.MemberTitleFeature
 import h.Hchat.hooks.items.messageaffix.MessageAffixFeature
+import h.Hchat.hooks.items.liquidglassmenu.LiquidGlassMenuFeature
 import h.Hchat.hooks.items.messagebubble.MessageBubbleFeature
 import h.Hchat.hooks.items.messagetextcolor.MessageTextColorFeature
 import h.Hchat.hooks.items.messageblock.MessageBlockFeature
@@ -71,7 +74,10 @@ import h.Hchat.hooks.items.protobuf.ProtobufPacketFeature
 import h.Hchat.hooks.items.quoteclear.QuoteDeleteClearFeature
 import h.Hchat.hooks.items.quickcontactedit.QuickContactEditFeature
 import h.Hchat.hooks.items.quickmoments.QuickMomentsFeature
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
+import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.quickread.QuickMarkReadFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.quickterminate.QuickTerminateFeature
 import h.Hchat.hooks.items.realtail.RealNameTailFeature
 import h.Hchat.hooks.items.roundavatar.RoundAvatarFeature
@@ -110,6 +116,7 @@ object FeatureRegistry {
             .register(MemberTitleFeature())
             .register(AutoRedPacketFeature())
             .register(AutoGiftFeature())
+            .register(AutoGiftFeature())
             .register(WeChatTabletFeature())
             .register(AutoTransferFeature())
             .register(FakeWalletBalanceFeature())
@@ -126,6 +133,7 @@ object FeatureRegistry {
             .register(AutoReplyFeature())
             .register(AutoMessageForwardFeature())
             .register(ConversationGroupFeature())
+            .register(AdvancedPinFeature())
             .register(ConversationTabsFeature())
             .register(MessageAffixFeature())
             .register(TypingReportBlockFeature())
@@ -150,6 +158,10 @@ object FeatureRegistry {
             .register(InputHintFeature())
             .register(LegacyChatInputFeature())
             .register(LinkParseFeature())
+            .register(QuickToolbarFeature())
+            .register(FloatingChatFooterFeature())
+            .register(FloatingChatTopBarFeature())
+            .register(LiquidGlassMenuFeature())
             .register(MessageBubbleFeature())
             .register(MessageTextColorFeature())
             .register(HomeTextColorFeature())
@@ -174,6 +186,7 @@ object FeatureRegistry {
             .register(SnsAntiRecallFeature())
             .register(MomentsFakeInteractionFeature())
             .register(GroupChatLabelFeature())
+            .register(GroupManagementFeature())
             .register(GroupLeaveMonitorFeature())
             .register(GroupRenameMonitorFeature())
             .register(RemoveMomentsAdsFeature())

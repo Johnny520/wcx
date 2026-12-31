@@ -48,6 +48,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Add
@@ -86,6 +88,7 @@ import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.contacts.HideContacts
+import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
@@ -252,10 +255,15 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                     InjectedUiTheme {
                         var selectedGroupId by selectedGroupIdState
                         var groups by groupsState
+                        // 读取版本号：设置里改了字号/内边距后触发重组
+                        tabStyleVersion.value.let { _ -> }
 
                         ConversationTabs(
                             groups = groups,
                             selectedGroupId = selectedGroupId,
+                            tabTextSp = tabTextSp,
+                            tabPadHDp = tabPadHDp,
+                            tabPadVDp = tabPadVDp,
                             onTabSelected = { groupId ->
                                 selectedGroupId = groupId
                                 selectTab(groups.find { it.id == groupId })
@@ -342,6 +350,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         showComposeDialog(context) {
             var masterEnabled by remember { mutableStateOf(isEnabled) }
             var groups by remember { mutableStateOf(loadGroups().filter { !isAllTab(it.id) }) }
+            var textSpInput by remember { mutableIntStateOf(tabTextSp) }
+            var padHInput by remember { mutableIntStateOf(tabPadHDp) }
+            var padVInput by remember { mutableIntStateOf(tabPadVDp) }
 
             AlertDialogContent(
                 title = { Text("对话分组") },
@@ -358,6 +369,54 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                             headlineContent = { Text("总开关", fontWeight = FontWeight.SemiBold) },
                             supportingContent = {
                                 Text("向主页顶部添加 Tab 栏，将对话分组\n建议同时启用「界面美化/隐藏主页下滑「最近」页」")
+                            }
+                        )
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                        // 顶部标签外观（字号 / 按钮内边距）：旧版写死 14sp + 18/9dp 偏大
+                        Text(
+                            text = "顶部标签外观",
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                        ListItem(
+                            headlineContent = { Text("字体大小：${textSpInput} sp") },
+                            supportingContent = {
+                                Slider(
+                                    value = textSpInput.toFloat(),
+                                    onValueChange = {
+                                        textSpInput = it.toInt().coerceIn(TAB_TEXT_SP_MIN, TAB_TEXT_SP_MAX)
+                                    },
+                                    valueRange = TAB_TEXT_SP_MIN.toFloat()..TAB_TEXT_SP_MAX.toFloat(),
+                                    steps = TAB_TEXT_SP_MAX - TAB_TEXT_SP_MIN - 1,
+                                )
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("按钮横向内边距：${padHInput} dp") },
+                            supportingContent = {
+                                Slider(
+                                    value = padHInput.toFloat(),
+                                    onValueChange = {
+                                        padHInput = it.toInt().coerceIn(TAB_PAD_H_MIN, TAB_PAD_H_MAX)
+                                    },
+                                    valueRange = TAB_PAD_H_MIN.toFloat()..TAB_PAD_H_MAX.toFloat(),
+                                    steps = TAB_PAD_H_MAX - TAB_PAD_H_MIN - 1,
+                                )
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("按钮纵向内边距：${padVInput} dp") },
+                            supportingContent = {
+                                Slider(
+                                    value = padVInput.toFloat(),
+                                    onValueChange = {
+                                        padVInput = it.toInt().coerceIn(TAB_PAD_V_MIN, TAB_PAD_V_MAX)
+                                    },
+                                    valueRange = TAB_PAD_V_MIN.toFloat()..TAB_PAD_V_MAX.toFloat(),
+                                    steps = TAB_PAD_V_MAX - TAB_PAD_V_MIN - 1,
+                                )
                             }
                         )
 
@@ -426,6 +485,10 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                     Button(onClick = {
                         val wasEnabled = isEnabled
                         isEnabled = masterEnabled
+                        tabTextSp = textSpInput
+                        tabPadHDp = padHInput
+                        tabPadVDp = padVInput
+                        tabStyleVersion.value += 1
                         // When disabling the master switch, reload the conversation list so the
                         // tab bar and filter are removed in real-time without requiring a restart.
                         if (wasEnabled && !masterEnabled) {
@@ -689,6 +752,21 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
 
     private const val TAG = "ConversationGrouping"
 
+    // ── 顶部标签外观（可在分组设置里调；旧版写死 14sp + 18/9dp，偏大） ──
+    private const val TAB_TEXT_SP_MIN = 10
+    private const val TAB_TEXT_SP_MAX = 16
+    private const val TAB_PAD_H_MIN = 8
+    private const val TAB_PAD_H_MAX = 20
+    private const val TAB_PAD_V_MIN = 4
+    private const val TAB_PAD_V_MAX = 12
+
+    private var tabTextSp by prefOption("group_tab_text_sp", 12)
+    private var tabPadHDp by prefOption("group_tab_pad_h_dp", 14)
+    private var tabPadVDp by prefOption("group_tab_pad_v_dp", 6)
+
+    /** 设置保存后自增，触发已装的顶部标签栏重组（字号/内边距立即生效）。 */
+    private val tabStyleVersion = mutableStateOf(0)
+
     /** 8.0.x 的订阅号 / 服务号折叠容器（不带 gh_ 前缀）。 */
     private val OFFICIAL_FOLD_CONTAINERS = listOf("officialaccounts", "service_officialaccounts")
 
@@ -726,6 +804,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         onReorder: (List<String>) -> Unit,
         modifier: Modifier = Modifier,
         containerColor: Color = if (isSystemInDarkTheme()) Color(0xFF111111) else Color(0xFFEDEDED),
+        tabTextSp: Int = 12,
+        tabPadHDp: Int = 14,
+        tabPadVDp: Int = 6,
     ) {
         var menuForGroupId by remember { mutableStateOf<String?>(null) }
         // Sort (edit) mode: tabs jiggle in place and can be long-pressed to drag-reorder.
@@ -754,7 +835,10 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                     groups = orderedGroups,
                     onMove = { from, to ->
                         order = order.toMutableList().apply { add(to, removeAt(from)) }
-                    }
+                    },
+                    tabTextSp = tabTextSp,
+                    tabPadHDp = tabPadHDp,
+                    tabPadVDp = tabPadVDp,
                 )
             } else {
                 LazyRow(
@@ -773,7 +857,10 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                                 label = group.name,
                                 selected = selectedGroupId == group.id,
                                 onClick = { onTabSelected(group.id) },
-                                onLongClick = { menuForGroupId = group.id }
+                                onLongClick = { menuForGroupId = group.id },
+                                textSp = tabTextSp,
+                                padH = tabPadHDp,
+                                padV = tabPadVDp,
                             )
 
                             DropdownMenu(
@@ -890,6 +977,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
     private fun SortableTabsRow(
         groups: List<ChatGroup>,
         onMove: (from: Int, to: Int) -> Unit,
+        tabTextSp: Int = 12,
+        tabPadHDp: Int = 14,
+        tabPadVDp: Int = 6,
     ) {
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
@@ -1008,7 +1098,10 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                         .zIndex(if (dragging || settling) 1f else 0f)
                         // Neighbours springing aside to make room animate their placement smoothly
                         // instead of jumping. The dragged tab is excluded (it tracks the finger).
-                        .then(if (dragging || settling) Modifier else Modifier.animateItem())
+                        .then(if (dragging || settling) Modifier else Modifier.animateItem()),
+                    textSp = tabTextSp,
+                    padH = tabPadHDp,
+                    padV = tabPadVDp,
                 )
             }
         }
@@ -1039,6 +1132,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         selected: Boolean,
         onClick: () -> Unit,
         onLongClick: () -> Unit,
+        textSp: Int = 12,
+        padH: Int = 14,
+        padV: Int = 6,
     ) {
         val backgroundColor = if (selected) {
             MaterialTheme.colorScheme.primary
@@ -1060,12 +1156,13 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                 modifier = Modifier
                     .clip(CircleShape)
                     .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = padH.dp, vertical = padV.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = textSp.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                     )
                 )
@@ -1085,6 +1182,9 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         phaseIndex: Int,
         dragOffsetX: () -> Float,
         modifier: Modifier = Modifier,
+        textSp: Int = 12,
+        padH: Int = 14,
+        padV: Int = 6,
     ) {
         val transition = rememberInfiniteTransition(label = "jiggle")
         // Alternate the start phase per index so neighbouring tabs jiggle out of sync.
@@ -1129,12 +1229,12 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = padH.dp, vertical = padV.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = textSp.sp)
                 )
             }
         }
