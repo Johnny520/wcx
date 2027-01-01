@@ -235,6 +235,23 @@ object DexCacheManager {
 
     fun isStrictHashMode(): Boolean = WePrefs.getBoolOrFalse(KEY_STRICT_HASH)
 
+    /** 供模块自检页展示的缓存概况。 */
+    fun cacheSummary(): String {
+        val files = runCatching {
+            cacheDir.listDirectoryEntries().count { it.toString().endsWith(CACHE_FILE_SUFFIX) }
+        }.getOrDefault(0)
+        val mirrors = runCatching {
+            WePrefs.default.getAll().keys.count { it.startsWith(MIRROR_PREFIX) }
+        }.getOrDefault(0)
+        return "缓存 $files 项 / 镜像 $mirrors 项 / " +
+            if (isStrictHashMode()) "严格 hash 校验" else "双轨静默适配"
+    }
+
+    fun suppressedItemNames(): List<String> {
+        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
+        return readSuppressed(version).toList()
+    }
+
     fun setStrictHashMode(enabled: Boolean) {
         WePrefs.putBool(KEY_STRICT_HASH, enabled)
     }

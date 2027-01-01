@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import com.Johnny.wcx.dexkit.cache.DexCacheManager
 import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.style.SoftCard
 import androidx.compose.ui.text.style.TextOverflow
@@ -1020,6 +1021,33 @@ private fun dexAnchorSection(): List<HealthItem> {
         )
     }
     val out = mutableListOf<HealthItem>()
+    out += HealthItem(
+        "适配缓存与模式",
+        section,
+        DexCacheManager.cacheSummary(),
+        true,
+        "双轨静默：源码改动导致 methodHash 过期时旧缓存照常装载，后台静默重解析；" +
+            "缓存文件缺失时从 MMKV 镜像恢复。严格 hash 校验为旧行为（失效即弹适配窗）。",
+        actionLabel = "切换适配模式（一键回退）",
+        action = {
+            val next = !DexCacheManager.isStrictHashMode()
+            DexCacheManager.setStrictHashMode(next)
+            if (next) "已切回严格 hash 校验（旧行为）"
+            else "已启用双轨静默适配（旧缓存照常装载，后台重解析）"
+        },
+    )
+    val unsupported = DexCacheManager.suppressedItemNames()
+    if (unsupported.isNotEmpty()) {
+        out += HealthItem(
+            "本版本不支持的功能",
+            section,
+            unsupported.size.toString() + " 项",
+            true,
+            "以下功能在当前微信版本中缺少对应实现，已自动跳过（不是适配失败）：\n" +
+                unsupported.joinToString("\n") { "· $it" } + "\n\n微信升级后会自动重新检测。",
+            inactive = true,
+        )
+    }
     val (okCount, total) = ModuleDiagnostics.anchorStats(anchors)
     out += HealthItem(
         "锚点总览", section, "已解析 " + okCount + " / " + total, okCount == total,
