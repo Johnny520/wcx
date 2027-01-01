@@ -644,8 +644,8 @@ fun dexConstructor(
     allowMultiple: Boolean = false,
     throwOnFailure: Boolean = true,
     resultIndex: Int = 0,
-    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList(),
-    block: FindMethod.() -> Unit
+    block: FindMethod.() -> Unit,
+    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList()
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexConstructorDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
@@ -661,8 +661,8 @@ fun dexClass(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     multipleIndex: Int = 0,
-    alternativeBlocks: List<FindClass.() -> Unit> = emptyList(),
-    block: FindClass.() -> Unit
+    block: FindClass.() -> Unit,
+    alternativeBlocks: List<FindClass.() -> Unit> = emptyList()
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexClassDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
@@ -678,8 +678,8 @@ fun dexField(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     resultIndex: Int = 0,
-    alternativeBlocks: List<FindField.() -> Unit> = emptyList(),
-    block: FindField.() -> Unit
+    block: FindField.() -> Unit,
+    alternativeBlocks: List<FindField.() -> Unit> = emptyList()
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexFieldDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
@@ -695,8 +695,8 @@ fun dexMethod(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     resultIndex: Int = 0,
-    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList(),
-    block: FindMethod.() -> Unit
+    block: FindMethod.() -> Unit,
+    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList()
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexMethodDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
