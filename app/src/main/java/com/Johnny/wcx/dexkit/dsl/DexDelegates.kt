@@ -113,14 +113,30 @@ class DexClassDelegate internal constructor(
         allowMultiple: Boolean = false,
         allowFailure: Boolean = false,
         multipleIndex: Int = 0,
-        block: FindClass.() -> Unit
+        block: FindClass.() -> Unit,
+        alternativeBlocks: List<FindClass.() -> Unit> = emptyList()
     ): Boolean {
-        val results = try {
+        var results = try {
             dexKit.findClass(block)
         } catch (e: Exception) {
             WeLogger.w("DexClassDelegate", "DexKit findClass failed for key: $key, error: ${e.message}")
-            if (!allowFailure) setPlaceholderDescriptor()
-            return false
+            emptyList()
+        }
+
+        if (results.isEmpty() && alternativeBlocks.isNotEmpty()) {
+            for (alt in alternativeBlocks) {
+                val altResults = try {
+                    dexKit.findClass(alt)
+                } catch (e: Exception) {
+                    WeLogger.w("DexClassDelegate", "alternative findClass failed for key: $key, error: ${e.message}")
+                    continue
+                }
+                if (altResults.isNotEmpty()) {
+                    WeLogger.i("DexClassDelegate", "primary anchor missed for $key, alternative matched")
+                    results = altResults
+                    break
+                }
+            }
         }
 
         candidates = results
@@ -212,14 +228,30 @@ class DexFieldDelegate internal constructor(
         allowMultiple: Boolean = false,
         allowFailure: Boolean = false,
         resultIndex: Int = 0,
-        block: FindField.() -> Unit
+        block: FindField.() -> Unit,
+        alternativeBlocks: List<FindField.() -> Unit> = emptyList()
     ): Boolean {
-        val results = try {
+        var results = try {
             dexKit.findField(block)
         } catch (e: Exception) {
             WeLogger.w("DexFieldDelegate", "DexKit findField failed for key: $key, error: ${e.message}")
-            setPlaceholderDescriptor()
-            return false
+            emptyList()
+        }
+
+        if (results.isEmpty() && alternativeBlocks.isNotEmpty()) {
+            for (alt in alternativeBlocks) {
+                val altResults = try {
+                    dexKit.findField(alt)
+                } catch (e: Exception) {
+                    WeLogger.w("DexFieldDelegate", "alternative findField failed for key: $key, error: ${e.message}")
+                    continue
+                }
+                if (altResults.isNotEmpty()) {
+                    WeLogger.i("DexFieldDelegate", "primary anchor missed for $key, alternative matched")
+                    results = altResults
+                    break
+                }
+            }
         }
 
         if (results.isEmpty()) {
@@ -372,14 +404,30 @@ class DexMethodDelegate internal constructor(
         allowMultiple: Boolean = false,
         allowFailure: Boolean = false,
         resultIndex: Int = 0,
-        block: FindMethod.() -> Unit
+        block: FindMethod.() -> Unit,
+        alternativeBlocks: List<FindMethod.() -> Unit> = emptyList()
     ): Boolean {
-        val results = try {
+        var results = try {
             dexKit.findMethod(block)
         } catch (e: Exception) {
             WeLogger.w("DexMethodDelegate", "DexKit findMethod failed for key: $key, error: ${e.message}")
-            setPlaceholderDescriptor()
-            return false
+            emptyList()
+        }
+
+        if (results.isEmpty() && alternativeBlocks.isNotEmpty()) {
+            for (alt in alternativeBlocks) {
+                val altResults = try {
+                    dexKit.findMethod(alt)
+                } catch (e: Exception) {
+                    WeLogger.w("DexMethodDelegate", "alternative findMethod failed for key: $key, error: ${e.message}")
+                    continue
+                }
+                if (altResults.isNotEmpty()) {
+                    WeLogger.i("DexMethodDelegate", "primary anchor missed for $key, alternative matched")
+                    results = altResults
+                    break
+                }
+            }
         }
 
         candidates = results
@@ -478,9 +526,10 @@ class DexConstructorDelegate internal constructor(
         allowMultiple: Boolean = false,
         throwOnFailure: Boolean = true,
         resultIndex: Int = 0,
-        block: FindMethod.() -> Unit
+        block: FindMethod.() -> Unit,
+        alternativeBlocks: List<FindMethod.() -> Unit> = emptyList()
     ): Boolean {
-        val results = try {
+        var results = try {
             dexKit.findMethod {
                 block()
                 if (matcher == null) matcher { name = "<init>" }
@@ -488,8 +537,27 @@ class DexConstructorDelegate internal constructor(
             }
         } catch (e: Exception) {
             WeLogger.w("DexConstructorDelegate", "DexKit findConstructor failed for key: $key, error: ${e.message}")
-            setPlaceholderDescriptor()
-            return false
+            emptyList()
+        }
+
+        if (results.isEmpty() && alternativeBlocks.isNotEmpty()) {
+            for (alt in alternativeBlocks) {
+                val altResults = try {
+                    dexKit.findMethod {
+                        alt()
+                        if (matcher == null) matcher { name = "<init>" }
+                        else matcher!!.name = "<init>"
+                    }
+                } catch (e: Exception) {
+                    WeLogger.w("DexConstructorDelegate", "alternative findConstructor failed for key: $key, error: ${e.message}")
+                    continue
+                }
+                if (altResults.isNotEmpty()) {
+                    WeLogger.i("DexConstructorDelegate", "primary anchor missed for $key, alternative matched")
+                    results = altResults
+                    break
+                }
+            }
         }
 
         if (results.isEmpty()) {
@@ -576,12 +644,13 @@ fun dexConstructor(
     allowMultiple: Boolean = false,
     throwOnFailure: Boolean = true,
     resultIndex: Int = 0,
+    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList(),
     block: FindMethod.() -> Unit
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexConstructorDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
         DexConstructorDelegate(key) { delegate, dexKit ->
-            delegate.find(dexKit, allowMultiple, throwOnFailure, resultIndex, block)
+            delegate.find(dexKit, allowMultiple, throwOnFailure, resultIndex, block, alternativeBlocks)
         }.also { item.registerDexDelegate(it) }
     }
 
@@ -592,12 +661,13 @@ fun dexClass(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     multipleIndex: Int = 0,
+    alternativeBlocks: List<FindClass.() -> Unit> = emptyList(),
     block: FindClass.() -> Unit
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexClassDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
         DexClassDelegate(key) { delegate, dexKit ->
-            delegate.find(dexKit, allowMultiple, allowFailure, multipleIndex, block)
+            delegate.find(dexKit, allowMultiple, allowFailure, multipleIndex, block, alternativeBlocks)
         }.also { item.registerDexDelegate(it) }
     }
 
@@ -608,12 +678,13 @@ fun dexField(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     resultIndex: Int = 0,
+    alternativeBlocks: List<FindField.() -> Unit> = emptyList(),
     block: FindField.() -> Unit
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexFieldDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
         DexFieldDelegate(key) { delegate, dexKit ->
-            delegate.find(dexKit, allowMultiple, allowFailure, resultIndex, block)
+            delegate.find(dexKit, allowMultiple, allowFailure, resultIndex, block, alternativeBlocks)
         }.also { item.registerDexDelegate(it) }
     }
 
@@ -624,12 +695,13 @@ fun dexMethod(
     allowMultiple: Boolean = false,
     allowFailure: Boolean = false,
     resultIndex: Int = 0,
+    alternativeBlocks: List<FindMethod.() -> Unit> = emptyList(),
     block: FindMethod.() -> Unit
 ): PropertyDelegateProvider<BaseFeature, ReadOnlyProperty<BaseFeature, DexMethodDelegate>> =
     PropertyDelegateProvider { item, property ->
         val key = "${item::class.simpleName}:${property.name}"
         DexMethodDelegate(key) { delegate, dexKit ->
-            delegate.find(dexKit, allowMultiple, allowFailure, resultIndex, block)
+            delegate.find(dexKit, allowMultiple, allowFailure, resultIndex, block, alternativeBlocks)
         }.also { item.registerDexDelegate(it) }
     }
 
