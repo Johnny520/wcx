@@ -689,24 +689,31 @@ object TabTheme : ClickableFeature() {
     private fun pickImageForTab(activity: ComponentActivity, tabIndex: Int, onPicked: () -> Unit) {
         TransparentActivity.launch(activity) {
             val context = this
-            val launcher = registerForActivityResult(
-                ActivityResultContracts.PickVisualMedia()
-            ) { uri ->
-                finish()
-                if (uri == null) return@registerForActivityResult
 
+            fun handlePickedUri(uri: Uri?) {
+                finish()
+                if (uri == null) return
                 runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
+                    // Android 10 部分图库/文件管理器返回的 URI 没有可持久化授权，
+                    // 而这里只是立即读一次字节流并复制进模块目录，不需要长期持有权限。
+                    // 失败只记日志，绝不能阻断后续复制（原实现在此抛 SecurityException 导致无法添加图片）。
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }.onFailure {
+                        WeLogger.w(TAG, "persistable uri permission unavailable, using one-shot read", it)
+                    }
 
                     val destFile = getTabBackgroundFile(tabIndex)
-                    context.contentResolver.openInputStream(uri)?.use { input ->
+                    val copied = context.contentResolver.openInputStream(uri)?.use { input ->
                         destFile.outputStream().use { output ->
                             input.copyTo(output)
                         }
-                    }
+                        true
+                    } ?: false
+                    if (!copied) error("无法读取所选图片")
 
                     val config = loadConfig().copy(
                         tabBackgrounds = loadConfig().tabBackgrounds + (tabIndex to destFile.toString())
@@ -723,11 +730,33 @@ object TabTheme : ClickableFeature() {
                 }
             }
 
-            launcher.launch(
-                PickVisualMediaRequest(
-                    ActivityResultContracts.PickVisualMedia.ImageOnly
-                )
-            )
+            // Android 13+ 用系统 Photo Picker；Android 10~12 直接走ACTION_OPEN_DOCUMENT，
+            // 避免 PickVisualMedia fallback 在部分旧 ROM 上起不来选择器。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val launcher = registerForActivityResult(
+                    ActivityResultContracts.PickVisualMedia()
+                ) { uri -> handlePickedUri(uri) }
+                runCatching {
+                    launcher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }.onFailure {
+                    WeLogger.e(TAG, "failed to launch photo picker", it)
+                    showToast("打开选图失败: ${it.message}")
+                    finish()
+                }
+            } else {
+                val launcher = registerForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri -> handlePickedUri(uri) }
+                runCatching {
+                    launcher.launch(arrayOf("image/*"))
+                }.onFailure {
+                    WeLogger.e(TAG, "failed to launch document picker", it)
+                    showToast("打开选图失败: ${it.message}")
+                    finish()
+                }
+            }
         }
     }
 

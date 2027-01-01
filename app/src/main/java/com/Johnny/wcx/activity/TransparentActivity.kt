@@ -16,6 +16,7 @@ import com.Johnny.wcx.utils.android.isDarkMode
 class TransparentActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
         super.onCreate(savedInstanceState)
 
         window.apply {
@@ -25,8 +26,6 @@ class TransparentActivity : FragmentActivity() {
             WindowCompat.setDecorFitsSystemWindows(this, false)
             WindowInsetsControllerCompat(this, this.decorView).isAppearanceLightStatusBars = !isDarkMode
         }
-        setTheme(android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
-
         val action = pendingAction ?: run { finish(); return }
         pendingAction = null
         action(this)
