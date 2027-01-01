@@ -68,13 +68,13 @@ object HchatBootstrap {
     fun setLabSwitch(key: String, enabled: Boolean) {
         if (key !in LAB_SWITCH_KEYS) return
         val ctx = runtimeContext ?: return
-        val factory: (() -> BaseFeature)? = when (key) {
+        val factory: () -> BaseFeature = when (key) {
             "glass_top_bar_enable" -> ::FloatingChatTopBarFeature
             "glass_bottom_bar_enable" -> ::FloatingChatFooterFeature
             "glass_quick_toolbar_enable" -> ::QuickToolbarFeature
             "auto_gift_enable" -> ::AutoGiftFeature
-            else -> null
-        } ?: return
+            else -> return
+        }
         runCatching {
             if (enabled) {
                 if (!labFeatures.containsKey(key)) {
