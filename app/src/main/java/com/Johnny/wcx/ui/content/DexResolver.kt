@@ -38,6 +38,7 @@ import com.Johnny.wcx.utils.reflection.DexKit
 import com.Johnny.wcx.utils.restartHost
 import com.Johnny.wcx.utils.unreachable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -73,26 +74,28 @@ private val dexScanSemaphore = Semaphore(3)
 suspend fun silentlyRefreshDexCaches(items: List<IResolveDex>) {
     if (items.isEmpty()) return
     val startedAt = android.os.SystemClock.elapsedRealtime()
-    val results = items.asFlow()
-        .map { item ->
-            async(Dispatchers.IO) {
-                dexScanSemaphore.withPermit {
-                    runCatching {
-                        item.resolveAllDex(DexKit)
-                        DexCacheManager.saveItemCache(item)
-                        if (!DexCacheManager.isItemCacheValid(item)) {
-                            DexCacheManager.suppressItem(item)
-                        }
-                    }.onFailure { e ->
-                        val name = (item as? BaseFeature)?.displayName ?: item.javaClass.name
-                        WeLogger.w(TAG, "silent dex refresh failed: $name", e)
-                    }.isSuccess
+    val results = coroutineScope {
+        items.asFlow()
+            .map { item ->
+                async(Dispatchers.IO) {
+                    dexScanSemaphore.withPermit {
+                        runCatching {
+                            item.resolveAllDex(DexKit)
+                            DexCacheManager.saveItemCache(item)
+                            if (!DexCacheManager.isItemCacheValid(item)) {
+                                DexCacheManager.suppressItem(item)
+                            }
+                        }.onFailure { e ->
+                            val name = (item as? BaseFeature)?.displayName ?: item.javaClass.name
+                            WeLogger.w(TAG, "silent dex refresh failed: $name", e)
+                        }.isSuccess
+                    }
                 }
             }
-        }
-        .buffer(8)
-        .map { it.await() }
-        .toList()
+            .buffer(8)
+            .map { it.await() }
+            .toList()
+    }
     WeLogger.i(
         TAG,
         "silent dex refresh done: ${results.count { it }}/${results.size} ok, " +
