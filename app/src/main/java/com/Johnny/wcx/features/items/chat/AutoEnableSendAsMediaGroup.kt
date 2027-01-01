@@ -1,22 +1,30 @@
 package com.Johnny.wcx.features.items.chat
 
 import android.app.Activity
+import android.os.Bundle
 import android.widget.CheckBox
 import android.widget.CompoundButton
-import dev.ujhhgtg.reflekt.utils.toClass
-import com.Johnny.wcx.dexkit.abc.IResolveDex
-import com.Johnny.wcx.dexkit.dsl.dexField
-import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
+import com.Johnny.wcx.loader.compat.XC_MethodHook
+import com.Johnny.wcx.loader.compat.XposedBridge
 import com.Johnny.wcx.utils.WeLogger
+import com.Johnny.wcx.utils.reflection.ClassLoaders
 
+/**
+ * 自动勾选「发送后合并展示」。
+ *
+ * 不实现 IResolveDex：8.0.80/8.0.81 中该选项的埋点字符串与字段全部混淆，
+ * 用 DexKit 委托会让功能受编译期 methodHash 缓存约束，源码一改就触发
+ * 「incomplete cache, awaiting re-resolution」被 FeaturesLoader 整段跳过；
+ * 改为按类名直接反射定位，hook 只挂在相册/预览页的生命周期与数量更新方法上。
+ */
 @Feature(
     name = "自动启用合并发送媒体",
     categories = ["聊天"],
     description = "发送媒体时自动勾选「发送后合并展示」选项"
 )
-object AutoEnableSendAsMediaGroup : SwitchFeature(), IResolveDex {
+object AutoEnableSendAsMediaGroup : SwitchFeature() {
 
     private const val TAG = "AutoEnableSendAsMediaGroup"
 
@@ -24,65 +32,63 @@ object AutoEnableSendAsMediaGroup : SwitchFeature(), IResolveDex {
     private const val IMAGE_PREVIEW_UI = "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI"
     private const val KEY_SEND_AS_MEDIA_GROUP = "key_send_as_media_group"
 
-    /**
-     * 「发送后合并展示」是 8.0.69+ 才有的选项（AlbumPreviewUI/ImagePreviewUI 中均包含
-     * 宿主自身 AOP 埋点字符串 initSendAsMediaGroupingViews），8.0.65/8.0.67 不存在，
-     * 因此允许解析失败。
-     */
-    private val methodInitSendAsMediaGroupingViews by dexMethod(allowFailure = true) {
-        matcher {
-            declaredClass = ALBUM_PREVIEW_UI
-            usingEqStrings("initSendAsMediaGroupingViews")
-        }
-    }
-
-    /**
-     * 选择数量变化回调（包含 updateSendAsMediaGroupViews 埋点字符串的方法）。
-     * 微信在数量 < 3 时会把勾选状态重置为 false，因此需要在这里随数量重新勾选。
-     */
-    private val methodUpdateSendAsMediaGroupViews by dexMethod(allowFailure = true) {
-        matcher {
-            declaredClass = ALBUM_PREVIEW_UI
-            usingEqStrings("updateSendAsMediaGroupViews")
-        }
-    }
-
-    /**
-     * 勾选状态字段：在三个支持版本中，包含 updateSendAsMediaGroupViews 埋点字符串的方法
-     * 只写入这一个 boolean 字段（选中状态重置为 false），据此唯一定位。
-     */
-    private val sendAsMediaGroupField by dexField(allowFailure = true) {
-        matcher {
-            declaredClass = ALBUM_PREVIEW_UI
-            type = "boolean"
-            addWriteMethod {
-                usingEqStrings("updateSendAsMediaGroupViews")
-            }
-        }
-    }
-
-    /** AlbumPreviewUI 中唯一的 CheckBox 即「发送后合并展示」勾选框 */
-    private val sendAsMediaGroupCheckBoxField by dexField(allowFailure = true) {
-        matcher {
-            declaredClass = ALBUM_PREVIEW_UI
-            type(CheckBox::class.java)
-        }
-    }
-
     override fun onEnable() {
-        if (methodInitSendAsMediaGroupingViews.isPlaceholder ||
-            methodUpdateSendAsMediaGroupViews.isPlaceholder
-        ) {
-            WeLogger.w(TAG, "锚点在当前微信版本已失效（相册合并发送埋点已改版），跳过")
+        val album = runCatching { Class.forName(ALBUM_PREVIEW_UI, false, ClassLoaders.HOST) }.getOrNull()
+        val image = runCatching { Class.forName(IMAGE_PREVIEW_UI, false, ClassLoaders.HOST) }.getOrNull()
+        if (album == null && image == null) {
+            WeLogger.w(TAG, "未找到相册/图片预览页，自动勾选合并发送不可用")
             return
         }
 
-        methodInitSendAsMediaGroupingViews.hookAfter { applyMergeOption(thisObject) }
-        methodUpdateSendAsMediaGroupViews.hookAfter { applyMergeOption(thisObject) }
-
-        IMAGE_PREVIEW_UI.toClass().hookBeforeOnCreate {
-            (thisObject as? Activity)?.intent?.putExtra(KEY_SEND_AS_MEDIA_GROUP, true)
+        // 8.0.81: initView() 初始化勾选框，w9(I)/u9(I) 随选择数量变化重建或重置勾选状态
+        album?.let { clazz ->
+            hookAfter(clazz, "initView") { applyMergeOption(it) }
+            hookAfter(clazz, "w9", Int::class.javaPrimitiveType) { applyMergeOption(it) }
+            hookAfter(clazz, "u9", Int::class.javaPrimitiveType) { applyMergeOption(it) }
+            hookAfterCreate(clazz, injectExtra = false)
         }
+        // 8.0.81: U8()/S8(I) 为图片预览页的合并展示状态更新方法
+        image?.let { clazz ->
+            hookAfter(clazz, "initView") { applyMergeOption(it) }
+            hookAfter(clazz, "U8") { applyMergeOption(it) }
+            hookAfter(clazz, "S8", Int::class.javaPrimitiveType) { applyMergeOption(it) }
+            hookAfterCreate(clazz, injectExtra = true)
+        }
+        WeLogger.i(TAG, "已安装合并发送自动勾选 hook")
+    }
+
+    private fun hookAfter(
+        clazz: Class<*>,
+        name: String,
+        vararg params: Class<*>,
+        action: (Any) -> Unit
+    ) {
+        val method = runCatching { clazz.getDeclaredMethod(name, *params) }.getOrNull() ?: return
+        runCatching {
+            XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching { action(param.thisObject) }
+                        .onFailure { WeLogger.w(TAG, "自动勾选合并发送异常: ${it.message}") }
+                }
+            })
+        }.onFailure { WeLogger.w(TAG, "hook ${clazz.simpleName}#$name 失败: ${it.message}") }
+    }
+
+    private fun hookAfterCreate(clazz: Class<*>, injectExtra: Boolean) {
+        val method = runCatching { clazz.getDeclaredMethod("onCreate", Bundle::class.java) }.getOrNull() ?: return
+        runCatching {
+            XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!injectExtra) return
+                    (param.thisObject as? Activity)?.intent?.putExtra(KEY_SEND_AS_MEDIA_GROUP, true)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val activity = param.thisObject as? Activity ?: return
+                    activity.window?.decorView?.post { applyMergeOption(activity) }
+                }
+            })
+        }.onFailure { WeLogger.w(TAG, "hook ${clazz.simpleName}#onCreate 失败: ${it.message}") }
     }
 
     /** 找到页面唯一的「发送后合并展示」勾选框及与其联动的 boolean 字段并同时置为选中。 */
