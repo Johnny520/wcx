@@ -43,15 +43,15 @@ object AutoEnableSendAsMediaGroup : SwitchFeature() {
         // 8.0.81: initView() 初始化勾选框，w9(I)/u9(I) 随选择数量变化重建或重置勾选状态
         album?.let { clazz ->
             hookAfter(clazz, "initView") { applyMergeOption(it) }
-            hookAfter(clazz, "w9", Int::class.javaPrimitiveType) { applyMergeOption(it) }
-            hookAfter(clazz, "u9", Int::class.javaPrimitiveType) { applyMergeOption(it) }
+            hookAfter(clazz, "w9", java.lang.Integer.TYPE) { applyMergeOption(it) }
+            hookAfter(clazz, "u9", java.lang.Integer.TYPE) { applyMergeOption(it) }
             hookAfterCreate(clazz, injectExtra = false)
         }
         // 8.0.81: U8()/S8(I) 为图片预览页的合并展示状态更新方法
         image?.let { clazz ->
             hookAfter(clazz, "initView") { applyMergeOption(it) }
             hookAfter(clazz, "U8") { applyMergeOption(it) }
-            hookAfter(clazz, "S8", Int::class.javaPrimitiveType) { applyMergeOption(it) }
+            hookAfter(clazz, "S8", java.lang.Integer.TYPE) { applyMergeOption(it) }
             hookAfterCreate(clazz, injectExtra = true)
         }
         WeLogger.i(TAG, "已安装合并发送自动勾选 hook")
