@@ -60,7 +60,7 @@ object AutoEnableSendAsMediaGroup : SwitchFeature() {
         }
         picker?.let { clazz ->
             hookAfterCreate(clazz, injectExtra = false)
-            hookAfter(clazz, "onResume") { scheduleViewScan(it) }
+            hookAfter(clazz, "onResume") { (it as? Activity)?.let(::scheduleViewScan) }
         }
         WeLogger.i(TAG, "已安装合并发送自动勾选 hook")
     }
