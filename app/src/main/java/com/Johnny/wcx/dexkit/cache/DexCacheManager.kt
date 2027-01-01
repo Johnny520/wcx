@@ -243,6 +243,7 @@ object DexCacheManager {
 
     /** 文件优先，文件缺失或损坏时回落到 MMKV 镜像。 */
     private fun readItemJson(item: IResolveDex): JSONObject? {
+        if (item !is BaseFeature) unreachable()
         val cacheFile = getCacheFile(item.name)
         if (cacheFile.exists()) {
             try {
@@ -263,7 +264,7 @@ object DexCacheManager {
 
     private fun clearMirror() {
         runCatching {
-            WePrefs.getAll().keys.filter { it.startsWith(MIRROR_PREFIX) }.forEach { WePrefs.remove(it) }
+            WePrefs.default.getAll().keys.filter { it.startsWith(MIRROR_PREFIX) }.forEach { WePrefs.remove(it) }
         }.onFailure { WeLogger.w(TAG, "clearMirror failed", it) }
     }
 
