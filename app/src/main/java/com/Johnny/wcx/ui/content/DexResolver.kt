@@ -65,6 +65,41 @@ import com.Johnny.wcx.BuildConfig
  */
 private val dexScanSemaphore = Semaphore(3)
 
+/**
+ * 后台静默重解析：仅更新缓存，不弹窗、不 startup。
+ * 用于「模块源码变化导致 methodHash 过期」的场景：旧缓存本轮已正常装配启动，
+ * 新解析结果写入缓存后下一轮生效，避免半新半旧的不一致与启动阻断。
+ */
+suspend fun silentlyRefreshDexCaches(items: List<IResolveDex>) {
+    if (items.isEmpty()) return
+    val startedAt = android.os.SystemClock.elapsedRealtime()
+    val results = items.asFlow()
+        .map { item ->
+            async(Dispatchers.IO) {
+                dexScanSemaphore.withPermit {
+                    runCatching {
+                        item.resolveAllDex(DexKit)
+                        DexCacheManager.saveItemCache(item)
+                        if (!DexCacheManager.isItemCacheValid(item)) {
+                            DexCacheManager.suppressItem(item)
+                        }
+                    }.onFailure { e ->
+                        val name = (item as? BaseFeature)?.displayName ?: item.javaClass.name
+                        WeLogger.w(TAG, "silent dex refresh failed: $name", e)
+                    }.isSuccess
+                }
+            }
+        }
+        .buffer(8)
+        .map { it.await() }
+        .toList()
+    WeLogger.i(
+        TAG,
+        "silent dex refresh done: ${results.count { it }}/${results.size} ok, " +
+            "${android.os.SystemClock.elapsedRealtime() - startedAt}ms"
+    )
+}
+
 private sealed class ScanProgress {
     data class Start(val displayName: String) : ScanProgress()
     data class Complete(val displayName: String) : ScanProgress()

@@ -30,6 +30,9 @@ object DexCacheManager {
     private const val CACHE_DIR_NAME = "dex_cache"
     private const val CACHE_FILE_SUFFIX = ".json"
     private const val KEY_HOST_VERSION = "host_version"
+    private const val KEY_MIRROR_VERSION = "dex_cache_mirror_version"
+    private const val MIRROR_PREFIX = "dex_cache_mirror_"
+    private const val KEY_STRICT_HASH = "dex_cache_strict_hash"
 
     private val cacheDir: Path by lazy {
         (KnownPaths.moduleData / CACHE_DIR_NAME).createDirsSafe()
@@ -44,37 +47,44 @@ object DexCacheManager {
             WeLogger.i(TAG, "disabling NO_DEX_RESOLVE due to host version change")
         }
 
+        if (WePrefs.getString(KEY_MIRROR_VERSION) != currentVer) {
+            clearMirror()
+            WePrefs.putString(KEY_MIRROR_VERSION, currentVer)
+        }
+
         WePrefs.putString(KEY_HOST_VERSION, currentVer)
     }
 
     /**
      * 检查 Feature 的缓存是否完整有效。
      *
-     * 有效条件：
-     * 1. 缓存文件存在
-     * 2. methodHash 匹配（检测代码变化）
-     * 3. [item] 的每个委托 key 都有非空值
+     * 默认有效条件：缓存（文件或镜像）存在 + [item] 的每个委托 key 都有非空值。
+     * 源码 methodHash 变化不再直接使缓存失效，而是触发后台静默重解析
+     * （见 [getHashOutdatedItems]）：旧缓存照常装载，避免改一行 Feature 代码就
+     * 整项不装、弹 DexResolver 阻断用户。
+     * 打开严格模式（[setStrictHashMode]）可一键回退到旧的 hash 阻断行为。
      */
     fun isItemCacheValid(item: IResolveDex): Boolean {
         if (item !is BaseFeature) unreachable()
 
-        val cacheFile = getCacheFile(item.name)
-        if (!cacheFile.exists()) {
+        val json = readItemJson(item)
+        if (json == null) {
             WeLogger.d(TAG, "cache not found for ${item.name}")
             return false
         }
 
         return try {
-            val json = JSONObject(cacheFile.readText())
-
-            // hash 缺失（生成器漏注册等）时不判定为失效：降级为仅按 key 完整性校验，
-            // 绝不因 hash 异常抛错崩微信，也不进入修复循环。
-            val currentHash = calculateMethodHash(item)
-            if (currentHash != null) {
-                val cachedHash = json.optString("methodHash", "")
-                if (cachedHash != currentHash) {
-                    WeLogger.d(TAG, "resolveDex of ${item.displayName} changed: cached=$cachedHash, current=$currentHash")
-                    return false
+            if (isStrictHashMode()) {
+                val currentHash = calculateMethodHash(item)
+                if (currentHash != null) {
+                    val cachedHash = json.optString("methodHash", "")
+                    if (cachedHash != currentHash) {
+                        WeLogger.d(
+                            TAG,
+                            "strict hash mismatch for ${item.displayName}: cached=$cachedHash, current=$currentHash"
+                        )
+                        return false
+                    }
                 }
             }
 
@@ -117,7 +127,11 @@ object DexCacheManager {
                 json.put(key, value)
             }
 
-            cacheFile.writeText(json.toString(2))
+            val text = json.toString(2)
+            cacheFile.writeText(text)
+            // 双写镜像：缓存目录被清理或不可写时，仍能从 MMKV 恢复适配结果
+            runCatching { WePrefs.putString(mirrorKey(item.name), text) }
+                .onFailure { WeLogger.w(TAG, "cache mirror save failed for ${item.displayName}", it) }
             WeLogger.d(TAG, "cache saved for: ${item.displayName}")
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to save cache for: ${item.displayName}", e)
@@ -133,11 +147,8 @@ object DexCacheManager {
             error("item is not BaseFeature")
         }
 
-        val cacheFile = getCacheFile(item.name)
-        if (!cacheFile.exists()) return null
-
+        val json = readItemJson(item) ?: return null
         return try {
-            val json = JSONObject(cacheFile.readText())
             buildMap {
                 for (key in json.keys()) {
                     if (key !in META_KEYS) put(key, json.get(key))
@@ -151,12 +162,14 @@ object DexCacheManager {
 
     fun deleteCache(path: String) {
         getCacheFile(path).deleteIfExists()
+        runCatching { WePrefs.remove(mirrorKey(path)) }
     }
 
     fun clearAllCache() {
         cacheDir.listDirectoryEntries().forEach { path ->
             path.deleteIfExists()
         }
+        clearMirror()
         clearSuppressed()
         WeLogger.i(TAG, "all cache cleared")
     }
@@ -207,6 +220,52 @@ object DexCacheManager {
 
     fun getOutdatedItems(items: List<IResolveDex>): List<IResolveDex> =
         items.filter { !isItemCacheValid(it) }
+
+    /**
+     * 仅因模块源码变化导致 methodHash 不匹配、但缓存本身仍完整可用的项。
+     * 这些项照常从旧缓存装配并启动，同时在后台静默重解析，成功后原子替换缓存。
+     */
+    fun getHashOutdatedItems(items: List<IResolveDex>): List<IResolveDex> =
+        items.filter { item ->
+            if (isStrictHashMode()) return@filter false
+            val json = readItemJson(item) ?: return@filter false
+            val currentHash = calculateMethodHash(item) ?: return@filter false
+            json.optString("methodHash", "") != currentHash
+        }
+
+    fun isStrictHashMode(): Boolean = WePrefs.getBoolOrFalse(KEY_STRICT_HASH)
+
+    fun setStrictHashMode(enabled: Boolean) {
+        WePrefs.putBool(KEY_STRICT_HASH, enabled)
+    }
+
+    private fun mirrorKey(name: String): String = MIRROR_PREFIX + name.replace("/", "_")
+
+    /** 文件优先，文件缺失或损坏时回落到 MMKV 镜像。 */
+    private fun readItemJson(item: IResolveDex): JSONObject? {
+        val cacheFile = getCacheFile(item.name)
+        if (cacheFile.exists()) {
+            try {
+                return JSONObject(cacheFile.readText())
+            } catch (e: Exception) {
+                WeLogger.w(TAG, "cache file unreadable for ${item.displayName}, trying mirror", e)
+            }
+        }
+        val mirror = WePrefs.getString(mirrorKey(item.name))
+        if (mirror.isNullOrBlank()) return null
+        return try {
+            JSONObject(mirror)
+        } catch (e: Exception) {
+            WeLogger.w(TAG, "cache mirror unreadable for ${item.displayName}", e)
+            null
+        }
+    }
+
+    private fun clearMirror() {
+        runCatching {
+            WePrefs.getAll().keys.filter { it.startsWith(MIRROR_PREFIX) }.forEach { WePrefs.remove(it) }
+        }.onFailure { WeLogger.w(TAG, "clearMirror failed", it) }
+    }
 
     // ---------------------------------------------------------------------------
 

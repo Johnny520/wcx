@@ -6,6 +6,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.cache.DexCacheManager
 import com.Johnny.wcx.features.api.ui.WeSettingsInjector
 import com.Johnny.wcx.ui.content.DexResolver
+import com.Johnny.wcx.ui.content.silentlyRefreshDexCaches
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.TargetProcesses
 import com.Johnny.wcx.utils.VersionCompat
@@ -49,6 +50,17 @@ object FeaturesLoader {
             )
         }
         val suppressedNames = suppressedItems.mapNotNull { (it as? BaseFeature)?.displayName }.toSet()
+
+        // 仅源码 methodHash 过期、缓存本身完整的项：旧缓存已正常装配启动，
+        // 后台静默重解析写新缓存，下一轮生效，不弹 DexResolver、不阻断功能。
+        val hashOutdatedItems = DexCacheManager.getHashOutdatedItems(validItems - cacheFailedItems.toSet())
+        if (hashOutdatedItems.isNotEmpty() && TargetProcesses.isInMain) {
+            WeLogger.i(TAG, "scheduling silent dex refresh for ${hashOutdatedItems.size} item(s)")
+            CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                runCatching { silentlyRefreshDexCaches(hashOutdatedItems) }
+                    .onFailure { WeLogger.e(TAG, "silent dex refresh crashed", it) }
+            }
+        }
 
         if (allBrokenItems.isNotEmpty())
             handleBrokenItems(allBrokenItems)
