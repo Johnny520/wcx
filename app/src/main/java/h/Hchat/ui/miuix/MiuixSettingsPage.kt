@@ -15485,6 +15485,7 @@ internal fun ZombieCheckMiuixPage(
 ) {
     val settings = remember { ZombieCheckSettings(context) }
     var route by remember { mutableStateOf<ZombieCheckRoute>(ZombieCheckRoute.Main) }
+    val tabs = rememberSettingsTabs("检测", "异常处理", "请求参数", "结果与日志")
     var targetIds by remember { mutableStateOf(settings.targetIds()) }
     var excludedIds by remember { mutableStateOf(settings.excludedIds()) }
     var pendingDeleteTargets by remember { mutableStateOf(emptyList<ZombieCheckDeleteTarget>()) }
@@ -15496,6 +15497,7 @@ internal fun ZombieCheckMiuixPage(
     ) { currentRoute ->
         when (currentRoute) {
             ZombieCheckRoute.Main -> ZombieCheckMainPage(
+                tabs = tabs,
                 context = context,
                 provider = provider,
                 targetIds = targetIds,
@@ -15586,6 +15588,7 @@ internal fun ZombieCheckMiuixPage(
 
 @Composable
 internal fun ZombieCheckMainPage(
+    tabs: SettingsTabsState,
     context: Context,
     provider: FeatureSettingsProvider,
     targetIds: Set<String>,
@@ -15612,7 +15615,6 @@ internal fun ZombieCheckMainPage(
     var retries by remember { mutableStateOf(sp.getInt(ZombieCheckSettings.KEY_MAX_RETRIES, ZombieCheckSettings.DEFAULT_MAX_RETRIES).toString()) }
     var deleteDelay by remember { mutableStateOf(sp.getInt(ZombieCheckSettings.KEY_DELETE_DELAY_SECONDS, ZombieCheckSettings.DEFAULT_DELETE_DELAY_SECONDS).toString()) }
     var confirmAutoDelete by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
     LaunchedEffect(Unit) {
@@ -15641,202 +15643,201 @@ internal fun ZombieCheckMainPage(
         scrollBehavior = scrollBehavior,
         bottomBar = { BottomActionBar("返回", onBack) }
     ) { padding ->
-        LazyColumn(
+        SettingsTabColumn(
+            tabs = tabs,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
-            state = listState,
             contentPadding = PaddingValues(
                 top = padding.calculateTopPadding() + 8.dp,
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { SmallTitle(text = "检测") }
-            item {
-                SettingsCard {
-                    SwitchRow(
-                        checked = enabled,
-                        title = "启用僵尸粉检测",
-                        summary = "使用微信转账下单接口核验好友关系，不会确认付款",
-                        onCheckedChange = {
-                            enabled = it
-                            sp.edit().putBoolean(ZombieCheckSettings.KEY_ENABLE, it).apply()
-                            if (!it && (snapshot.running || snapshot.deleting)) {
-                                toastResult(ZombieCheckController.pause())
-                            }
-                        }
-                    )
-                    InsetDivider()
-                    InfoRow("状态", if (snapshot.ready) snapshot.status else "检测接口定位中")
-                    InsetDivider()
-                    InfoRow(
-                        "进度",
-                        "已检测 ${snapshot.checkedCount}/${snapshot.totalCount}，异常 ${snapshot.deadCount}，失败 ${snapshot.unknownCount}"
-                    )
-                    if (snapshot.deleting || snapshot.deleteTotalCount > 0) {
-                        InsetDivider()
-                        InfoRow(
-                            "删除进度",
-                            "已处理 ${snapshot.deleteCompletedCount}/${snapshot.deleteTotalCount}，已提交 ${snapshot.deleteSuccessCount}，失败 ${snapshot.deleteFailureCount}"
-                        )
-                    }
-                    if (snapshot.currentName.isNotBlank()) {
-                        InsetDivider()
-                        InfoRow("当前好友", snapshot.currentName)
-                    }
-                    InsetDivider()
-                    ActionRow("检测范围", if (targetIds.isEmpty()) "全部好友" else "已选择 ${targetIds.size} 位好友", onPickTargets)
-                    InsetDivider()
-                    ActionRow("排除好友", if (excludedIds.isEmpty()) "未排除" else "已排除 ${excludedIds.size} 位好友", onPickExcluded)
-                    InsetDivider()
-                    ActionRow(
-                        if (snapshot.running || snapshot.deleting) "停止当前任务" else "开始 / 继续检测",
-                        when {
-                            snapshot.deleting -> "停止后不再删除剩余好友"
-                            snapshot.running -> "暂停后保留当前队列"
-                            else -> "按当前范围继续未完成进度"
-                        }
-                    ) {
-                        toastResult(
-                            if (snapshot.running || snapshot.deleting) {
-                                ZombieCheckController.pause()
-                            } else {
-                                ZombieCheckController.start()
-                            }
-                        )
-                    }
-                    InsetDivider()
-                    ActionRow("重置检测进度", "清空断点、结果和运行日志") {
-                        toastResult(ZombieCheckController.reset())
-                    }
-                }
-            }
-
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "异常处理") }
-            item {
-                SettingsCard {
-                    SwitchRow(
-                        checked = autoTag,
-                        title = "自动追加标签",
-                        summary = "保留好友现有标签后追加指定标签",
-                        onCheckedChange = {
-                            autoTag = it
-                            sp.edit().putBoolean(ZombieCheckSettings.KEY_AUTO_TAG, it).apply()
-                        }
-                    )
-                    if (autoTag) {
-                        InsetDivider()
-                        InputRow("标签名称", "检测到好友关系异常时追加", labelName) {
-                            labelName = it
-                            sp.edit().putString(ZombieCheckSettings.KEY_LABEL_NAME, it.trim()).apply()
-                        }
-                    }
-                    InsetDivider()
-                    SwitchRow(
-                        checked = autoDelete,
-                        title = "自动删除异常好友",
-                        summary = "高风险操作，默认关闭；暂停检测会取消尚未执行的删除",
-                        onCheckedChange = {
-                            if (it) {
-                                confirmAutoDelete = true
-                            } else {
-                                autoDelete = false
-                                sp.edit().putBoolean(ZombieCheckSettings.KEY_AUTO_DELETE, false).apply()
-                            }
-                        }
-                    )
-                    InsetDivider()
-                    SwitchRow(
-                        checked = clearRecord,
-                        title = "同时清理聊天记录",
-                        summary = "同时用于自动删除和批量删除",
-                        onCheckedChange = {
-                            clearRecord = it
-                            sp.edit().putBoolean(ZombieCheckSettings.KEY_CLEAR_RECORD, it).apply()
-                        }
-                    )
-                    InsetDivider()
-                    NumberInputRow("删除间隔", "自动删除和批量删除的等待秒数，0-300", deleteDelay) {
-                        deleteDelay = it
-                        saveInt(ZombieCheckSettings.KEY_DELETE_DELAY_SECONDS, it, 0..300)
-                    }
-                    InsetDivider()
-                    ActionRow(
-                        "批量删除好友",
-                        when {
-                            snapshot.deleting -> "正在处理 ${snapshot.deleteCompletedCount}/${snapshot.deleteTotalCount}"
-                            snapshot.deadCount > 0 -> "可按标签筛选，默认选中 ${snapshot.deadCount} 位异常好友"
-                            else -> "从好友或微信标签中多选后删除"
-                        }
-                    ) {
-                        if (snapshot.running || snapshot.deleting) {
-                            Toast.makeText(context, "请先停止当前任务", Toast.LENGTH_SHORT).show()
-                        } else {
-                            onPickDelete()
-                        }
-                    }
-                    InsetDivider()
-                    SwitchRow(
-                        checked = keepAwake,
-                        title = "检测期间保持 CPU 运行",
-                        summary = "使用 WakeLock，长时间检测会增加耗电",
-                        onCheckedChange = {
-                            keepAwake = it
-                            sp.edit().putBoolean(ZombieCheckSettings.KEY_KEEP_AWAKE, it).apply()
-                        }
-                    )
-                }
-            }
-
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "请求参数") }
-            item {
-                SettingsCard {
-                    NumberInputRow("最小间隔", "单位秒，0-60", minDelay) {
-                        minDelay = it
-                        saveInt(ZombieCheckSettings.KEY_MIN_DELAY_SECONDS, it, 0..60)
-                    }
-                    InsetDivider()
-                    NumberInputRow("最大间隔", "单位秒，0-120", maxDelay) {
-                        maxDelay = it
-                        saveInt(ZombieCheckSettings.KEY_MAX_DELAY_SECONDS, it, 0..120)
-                    }
-                    InsetDivider()
-                    NumberInputRow("请求超时", "单位秒，5-60", timeout) {
-                        timeout = it
-                        saveInt(ZombieCheckSettings.KEY_TIMEOUT_SECONDS, it, 5..60)
-                    }
-                    InsetDivider()
-                    NumberInputRow("超时重试", "每位好友最多重试 0-5 次", retries) {
-                        retries = it
-                        saveInt(ZombieCheckSettings.KEY_MAX_RETRIES, it, 0..5)
-                    }
-                }
-            }
-
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "异常结果 · ${notableResults.size}") }
-            item {
-                SettingsCard {
-                    if (notableResults.isEmpty()) {
-                        InfoRow("暂无异常结果", "正常好友不会逐项显示")
-                    } else {
-                        notableResults.take(50).forEachIndexed { index, result ->
-                            if (index > 0) InsetDivider()
-                            val resultType = if (result.type == ZombieCheckResultType.DEAD) "好友关系异常" else "检测失败"
-                            val resultSummary = if (result.message.isBlank()) resultType else "$resultType · ${result.message}"
-                            ZombieCheckResultRow(
-                                result.name,
-                                resultSummary
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (snapshot.logs.isNotEmpty()) {
-                item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "运行日志") }
+            if (tabs.selectedIndex == 0) {
                 item {
                     SettingsCard {
-                        snapshot.logs.takeLast(12).asReversed().forEachIndexed { index, log ->
-                            if (index > 0) InsetDivider()
-                            InfoRow("记录", log)
+                        SwitchRow(
+                            checked = enabled,
+                            title = "启用僵尸粉检测",
+                            summary = "使用微信转账下单接口核验好友关系，不会确认付款",
+                            onCheckedChange = {
+                                enabled = it
+                                sp.edit().putBoolean(ZombieCheckSettings.KEY_ENABLE, it).apply()
+                                if (!it && (snapshot.running || snapshot.deleting)) {
+                                    toastResult(ZombieCheckController.pause())
+                                }
+                            }
+                        )
+                        InsetDivider()
+                        InfoRow("状态", if (snapshot.ready) snapshot.status else "检测接口定位中")
+                        InsetDivider()
+                        InfoRow(
+                            "进度",
+                            "已检测 ${snapshot.checkedCount}/${snapshot.totalCount}，异常 ${snapshot.deadCount}，失败 ${snapshot.unknownCount}"
+                        )
+                        if (snapshot.deleting || snapshot.deleteTotalCount > 0) {
+                            InsetDivider()
+                            InfoRow(
+                                "删除进度",
+                                "已处理 ${snapshot.deleteCompletedCount}/${snapshot.deleteTotalCount}，已提交 ${snapshot.deleteSuccessCount}，失败 ${snapshot.deleteFailureCount}"
+                            )
+                        }
+                        if (snapshot.currentName.isNotBlank()) {
+                            InsetDivider()
+                            InfoRow("当前好友", snapshot.currentName)
+                        }
+                        InsetDivider()
+                        ActionRow("检测范围", if (targetIds.isEmpty()) "全部好友" else "已选择 ${targetIds.size} 位好友", onPickTargets)
+                        InsetDivider()
+                        ActionRow("排除好友", if (excludedIds.isEmpty()) "未排除" else "已排除 ${excludedIds.size} 位好友", onPickExcluded)
+                        InsetDivider()
+                        ActionRow(
+                            if (snapshot.running || snapshot.deleting) "停止当前任务" else "开始 / 继续检测",
+                            when {
+                                snapshot.deleting -> "停止后不再删除剩余好友"
+                                snapshot.running -> "暂停后保留当前队列"
+                                else -> "按当前范围继续未完成进度"
+                            }
+                        ) {
+                            toastResult(
+                                if (snapshot.running || snapshot.deleting) {
+                                    ZombieCheckController.pause()
+                                } else {
+                                    ZombieCheckController.start()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        ActionRow("重置检测进度", "清空断点、结果和运行日志") {
+                            toastResult(ZombieCheckController.reset())
+                        }
+                    }
+                }
+            } else if (tabs.selectedIndex == 1) {
+                item {
+                    SettingsCard {
+                        SwitchRow(
+                            checked = autoTag,
+                            title = "自动追加标签",
+                            summary = "保留好友现有标签后追加指定标签",
+                            onCheckedChange = {
+                                autoTag = it
+                                sp.edit().putBoolean(ZombieCheckSettings.KEY_AUTO_TAG, it).apply()
+                            }
+                        )
+                        if (autoTag) {
+                            InsetDivider()
+                            InputRow("标签名称", "检测到好友关系异常时追加", labelName) {
+                                labelName = it
+                                sp.edit().putString(ZombieCheckSettings.KEY_LABEL_NAME, it.trim()).apply()
+                            }
+                        }
+                        InsetDivider()
+                        SwitchRow(
+                            checked = autoDelete,
+                            title = "自动删除异常好友",
+                            summary = "高风险操作，默认关闭；暂停检测会取消尚未执行的删除",
+                            onCheckedChange = {
+                                if (it) {
+                                    confirmAutoDelete = true
+                                } else {
+                                    autoDelete = false
+                                    sp.edit().putBoolean(ZombieCheckSettings.KEY_AUTO_DELETE, false).apply()
+                                }
+                            }
+                        )
+                        InsetDivider()
+                        SwitchRow(
+                            checked = clearRecord,
+                            title = "同时清理聊天记录",
+                            summary = "同时用于自动删除和批量删除",
+                            onCheckedChange = {
+                                clearRecord = it
+                                sp.edit().putBoolean(ZombieCheckSettings.KEY_CLEAR_RECORD, it).apply()
+                            }
+                        )
+                        InsetDivider()
+                        NumberInputRow("删除间隔", "自动删除和批量删除的等待秒数，0-300", deleteDelay) {
+                            deleteDelay = it
+                            saveInt(ZombieCheckSettings.KEY_DELETE_DELAY_SECONDS, it, 0..300)
+                        }
+                        InsetDivider()
+                        ActionRow(
+                            "批量删除好友",
+                            when {
+                                snapshot.deleting -> "正在处理 ${snapshot.deleteCompletedCount}/${snapshot.deleteTotalCount}"
+                                snapshot.deadCount > 0 -> "可按标签筛选，默认选中 ${snapshot.deadCount} 位异常好友"
+                                else -> "从好友或微信标签中多选后删除"
+                            }
+                        ) {
+                            if (snapshot.running || snapshot.deleting) {
+                                Toast.makeText(context, "请先停止当前任务", Toast.LENGTH_SHORT).show()
+                            } else {
+                                onPickDelete()
+                            }
+                        }
+                        InsetDivider()
+                        SwitchRow(
+                            checked = keepAwake,
+                            title = "检测期间保持 CPU 运行",
+                            summary = "使用 WakeLock，长时间检测会增加耗电",
+                            onCheckedChange = {
+                                keepAwake = it
+                                sp.edit().putBoolean(ZombieCheckSettings.KEY_KEEP_AWAKE, it).apply()
+                            }
+                        )
+                    }
+                }
+            } else if (tabs.selectedIndex == 2) {
+                item {
+                    SettingsCard {
+                        NumberInputRow("最小间隔", "单位秒，0-60", minDelay) {
+                            minDelay = it
+                            saveInt(ZombieCheckSettings.KEY_MIN_DELAY_SECONDS, it, 0..60)
+                        }
+                        InsetDivider()
+                        NumberInputRow("最大间隔", "单位秒，0-120", maxDelay) {
+                            maxDelay = it
+                            saveInt(ZombieCheckSettings.KEY_MAX_DELAY_SECONDS, it, 0..120)
+                        }
+                        InsetDivider()
+                        NumberInputRow("请求超时", "单位秒，5-60", timeout) {
+                            timeout = it
+                            saveInt(ZombieCheckSettings.KEY_TIMEOUT_SECONDS, it, 5..60)
+                        }
+                        InsetDivider()
+                        NumberInputRow("超时重试", "每位好友最多重试 0-5 次", retries) {
+                            retries = it
+                            saveInt(ZombieCheckSettings.KEY_MAX_RETRIES, it, 0..5)
+                        }
+                    }
+                }
+            } else {
+                item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "异常结果 · ${notableResults.size}") }
+                item {
+                    SettingsCard {
+                        if (notableResults.isEmpty()) {
+                            InfoRow("暂无异常结果", "正常好友不会逐项显示")
+                        } else {
+                            notableResults.take(50).forEachIndexed { index, result ->
+                                if (index > 0) InsetDivider()
+                                val resultType = if (result.type == ZombieCheckResultType.DEAD) "好友关系异常" else "检测失败"
+                                val resultSummary = if (result.message.isBlank()) resultType else "$resultType · ${result.message}"
+                                ZombieCheckResultRow(
+                                    result.name,
+                                    resultSummary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (snapshot.logs.isNotEmpty()) {
+                    item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "运行日志") }
+                    item {
+                        SettingsCard {
+                            snapshot.logs.takeLast(12).asReversed().forEachIndexed { index, log ->
+                                if (index > 0) InsetDivider()
+                                InfoRow("记录", log)
+                            }
                         }
                     }
                 }

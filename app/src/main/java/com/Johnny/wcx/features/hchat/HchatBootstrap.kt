@@ -24,6 +24,7 @@ import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.script.ScriptPluginFeature
+import h.Hchat.hooks.items.zombiecheck.ZombieCheckFeature
 import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.preferences.ConfigStore
 import h.Hchat.ui.UIRegistry
@@ -193,6 +194,8 @@ object HchatBootstrap {
                             EmojiCollectionLimitFeature(),
                             // 抖音/小红书链接解析（总开关默认关，设置入口在「实验室功能」）
                             LinkParseFeature(),
+                            // 僵尸粉检测（Hchat 整套页面与引擎；总开关在僵尸粉检测设置页，默认关）
+                            ZombieCheckFeature(),
                         )
                         val allFeatures = features + glassFeatures + giftFeature
                         val initialized = ArrayList<Feature>(allFeatures.size)

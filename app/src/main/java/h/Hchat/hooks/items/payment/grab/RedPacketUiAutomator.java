@@ -232,17 +232,17 @@ public class RedPacketUiAutomator {
 
     private void startContinuousCheck(Activity activity, String nativeUrl) {
         Handler handler = new Handler(activity.getMainLooper());
-        int maxChecks = settings.getInt(RedPacketSettings.KEY_CHECK_TIMES, 10);
+        int maxChecks = settings.getInt(RedPacketSettings.KEY_CHECK_TIMES, 15);
         final int[] count = {0};
         Runnable runnable = new Runnable() {
             @Override
             public void run() {
                 if (activity.isFinishing() || activity.isDestroyed() || !canAutomate(nativeUrl)) return;
                 boolean closed = checkAndCloseIfFailed(activity, nativeUrl);
-                if (!closed && count[0]++ < maxChecks) handler.postDelayed(this, 300);
+                if (!closed && count[0]++ < maxChecks) handler.postDelayed(this, 80);
             }
         };
-        handler.postDelayed(runnable, 300);
+        handler.postDelayed(runnable, 60);
     }
 
     private void scheduleDetailSuccessCheck(Activity activity) {
@@ -255,17 +255,17 @@ public class RedPacketUiAutomator {
         } catch (Throwable ignored) {}
         boolean finalSelfSent = selfSent;
         Handler handler = new Handler(activity.getMainLooper());
-        int maxChecks = Math.max(3, settings.getInt(RedPacketSettings.KEY_CHECK_TIMES, 10));
+        int maxChecks = Math.max(3, settings.getInt(RedPacketSettings.KEY_CHECK_TIMES, 15));
         final int[] count = {0};
         Runnable runnable = new Runnable() {
             @Override
             public void run() {
                 if (activity.isFinishing() || activity.isDestroyed() || !canAutomate(nativeUrl)) return;
                 boolean success = checkAndCloseIfSuccess(activity, nativeUrl, finalSelfSent);
-                if (!success && count[0]++ < maxChecks) handler.postDelayed(this, 300);
+                if (!success && count[0]++ < maxChecks) handler.postDelayed(this, 80);
             }
         };
-        handler.postDelayed(runnable, 100);
+        handler.postDelayed(runnable, 50);
     }
 
     private boolean checkAndCloseIfFailed(Activity activity, String nativeUrl) {

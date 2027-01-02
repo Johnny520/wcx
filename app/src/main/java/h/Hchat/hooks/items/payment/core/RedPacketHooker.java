@@ -3,6 +3,8 @@ package h.Hchat.hooks.items.payment.core;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 
 import java.util.ArrayList;
@@ -533,6 +535,11 @@ public class RedPacketHooker {
             runnable.run();
         };
         try {
+            if (delay <= 0L) {
+                // 零延迟抢包插到主线程队列头部，避免排在普通 UI 消息之后
+                new Handler(Looper.getMainLooper()).postAtFrontOfQueue(tracked);
+                return;
+            }
             WeChatTaskApi tasks = WeChatApis.runtime().tasks();
             if (tasks != null && tasks.isAvailable()) {
                 tasks.runOnMainDelayed(key, Math.max(0L, delay), tracked);
@@ -565,6 +572,11 @@ public class RedPacketHooker {
         state.clearActivePackets();
     }
 
+    // 缓存已验证的启动入口：原实现每次红包都跑 10×4×3 最多 120 次失败反射，
+    // 每次失败都带异常栈开销，是 UI 模式抢包慢的主要来源；成功一次后走 O(1) 快路径。
+    private static volatile String sCachedStartClass = "";
+    private static volatile String sCachedStartMethod = "";
+
     private boolean startLuckyMoneyActivity(Intent intent) {
         String[] cls = {"nk4.l", "oq4.l", "pn4.l", "qm4.l", "rm4.l",
                 "sm4.l", "tm4.l", "um4.l", "vm4.l", "wl4.l"};
@@ -572,6 +584,21 @@ public class RedPacketHooker {
         String[] acts = {".ui.LuckyMoneyNewReceiveUI",
                 ".ui.LuckyMoneyNotHookReceiveUI",
                 ".ui.LuckyMoneyReceiveUI"};
+        String cachedClass = sCachedStartClass;
+        String cachedMethod = sCachedStartMethod;
+        if (!cachedClass.isEmpty() && !cachedMethod.isEmpty()) {
+            for (String a : acts) {
+                try {
+                    KavaReflector.invokeStaticMethod(
+                            KavaReflector.loadClass(cachedClass, classLoader),
+                            cachedMethod, hostContext, "luckymoney", a, intent);
+                    logx("启动(缓存): " + a);
+                    return true;
+                } catch (Throwable ignored) {}
+            }
+            sCachedStartClass = "";
+            sCachedStartMethod = "";
+        }
         for (String cn : cls) {
             for (String mn : mns) {
                 for (String a : acts) {
@@ -579,6 +606,8 @@ public class RedPacketHooker {
                         KavaReflector.invokeStaticMethod(
                                 KavaReflector.loadClass(cn, classLoader),
                                 mn, hostContext, "luckymoney", a, intent);
+                        sCachedStartClass = cn;
+                        sCachedStartMethod = mn;
                         logx("启动: " + a);
                         return true;
                     } catch (Throwable ignored) {}
