@@ -161,8 +161,12 @@ public class RedPacketHooker {
         logx("hookAll 开始, 收红包类=" + (dexFinder.receiveLuckyMoneyClass != null ? dexFinder.receiveLuckyMoneyClass.getName() : "null")
                 + " 拆红包类=" + (dexFinder.openLuckyMoneyClass != null ? dexFinder.openLuckyMoneyClass.getName() : "null"));
 
+        // 极速路径：AddMsg 入库前 hook 是所有检测入口中最早的时机，
+        // 即使消息观察器（DB insert 之后的事件）可用也必须同时安装。
+        // state.markDetected 按 nativeUrl 去重，观察器后到的同一红包会被直接跳过，
+        // 不会重复发包；观察器仅作为前置 hook 未覆盖新消息类型时的兜底。
+        hookAddMsgBeforeDb();
         if (!installMessageObserver(subscriptions)) {
-            hookAddMsgBeforeDb();
             databaseHook.hook();
         }
         uiAutomator.hook();
