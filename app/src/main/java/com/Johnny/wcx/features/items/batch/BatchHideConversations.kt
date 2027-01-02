@@ -8,15 +8,13 @@ import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.android.showToastSuspend
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Feature(
@@ -59,15 +57,23 @@ object BatchHideConversations : ClickableFeature() {
                 confirmButton = {
                     Button(onClick = {
                         onDismiss()
-                        hideConversations(wxIds)
+                        hideConversations(context, wxIds)
                     }) { Text("隐藏") }
                 }
             )
         }
     }
 
-    private fun hideConversations(wxIds: Set<String>) {
-        CoroutineScope(Dispatchers.IO).launch {
+    private fun hideConversations(context: Context, wxIds: Set<String>) {
+        val total = wxIds.size
+        showBatchProgressDialog(
+            context = context,
+            title = "正在隐藏对话",
+            total = total,
+            runningText = { "正在从对话列表移除…\n已完成: $it/$total" },
+            doneTitle = "隐藏完成",
+            doneText = { "已隐藏 $it/$total 个对话" },
+        ) { update, isCancelled ->
             // WeChat's native "不显示该聊天" deletes the rconversation row through its cache-aware
             // storage wrapper and notifies list observers, so the change shows immediately. That
             // notify runs synchronously on the calling thread and mutates the list adapters, so it
@@ -75,10 +81,12 @@ object BatchHideConversations : ClickableFeature() {
             var removed = 0
             withContext(Dispatchers.Main) {
                 wxIds.forEach { wxId ->
+                    if (isCancelled()) return@forEach
                     if (WeConversationApi.hideConversation(wxId)) removed++
+                    update(removed)
                 }
             }
-            showToastSuspend("已隐藏 $removed/${wxIds.size} 个对话")
+            removed
         }
     }
 }

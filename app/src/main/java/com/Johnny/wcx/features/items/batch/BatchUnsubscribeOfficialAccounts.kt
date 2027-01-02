@@ -14,6 +14,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -350,6 +351,9 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
                         Text(message)
                         if (!native) {
                             Text("已处理 $processed / $total")
+                            LinearWavyProgressIndicator(
+                                progress = { if (total <= 0) 1f else processed.toFloat() / total }
+                            )
                         }
                     }
                 },

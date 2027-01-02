@@ -8,16 +8,14 @@ import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.android.showToastSuspend
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Feature(
@@ -62,32 +60,43 @@ object BatchDeleteChatHistory : ClickableFeature() {
                 confirmButton = {
                     Button(onClick = {
                         onDismiss()
-                        deleteChatHistory(wxIds)
+                        deleteChatHistory(context, wxIds)
                     }) { Text("删除") }
                 }
             )
         }
     }
 
-    private fun deleteChatHistory(wxIds: Set<String>) {
-        CoroutineScope(Dispatchers.IO).launch {
-            showToastSuspend("正在删除 ${wxIds.size} 个对话的聊天记录...")
-
+    private fun deleteChatHistory(context: Context, wxIds: Set<String>) {
+        val total = wxIds.size
+        showBatchProgressDialog(
+            context = context,
+            title = "正在删除聊天记录",
+            total = total,
+            runningText = { "正在清除消息与对话…\n已完成: $it/$total" },
+            doneTitle = "删除完成",
+            doneText = { "已删除 $it/$total 个对话的聊天记录" },
+        ) { update, isCancelled ->
             // Wipe the message rows first so a mid-way failure doesn't leave an empty conversation.
             val messagesDeleted = deleteMessageRows(wxIds) {
                 WeLogger.e(TAG, "failed to delete messages", it)
             }
 
             // Delete the conversations the way WeChat's "删除该聊天" does (after confirm): remove the
-            // rconversation row + sync the deletion to the server, not just hide the row. This is the
-            // fix for the old behavior, which called deleteConversation (the "不显示该聊天" hide path).
+            // rconversation row + sync the deletion to the server, not just hide the row.
             // It notifies list observers synchronously on the calling thread, so it must run on the
             // main thread (see WeConversationApi.reloadConversations).
+            var processed = 0
             withContext(Dispatchers.Main) {
-                wxIds.forEach { wxId -> WeConversationApi.deleteConversation(wxId) }
+                wxIds.forEach { wxId ->
+                    if (isCancelled()) return@forEach
+                    WeConversationApi.deleteConversation(wxId)
+                    processed++
+                    update(processed)
+                }
             }
-
-            showToastSuspend("已删除 ${wxIds.size} 个对话的聊天记录 (共 $messagesDeleted 条消息)")
+            WeLogger.i(TAG, "deleted $processed/$total conversations, $messagesDeleted messages")
+            processed
         }
     }
 }

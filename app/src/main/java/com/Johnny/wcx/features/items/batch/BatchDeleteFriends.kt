@@ -10,15 +10,12 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.android.showToastSuspend
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Feature(
     name = "批量删除好友",
@@ -65,32 +62,38 @@ object BatchDeleteFriends : ClickableFeature() {
                 confirmButton = {
                     Button(onClick = {
                         onDismiss()
-                        deleteFriends(wxIds, WeContactApi.DeleteMode.BLOCK_AND_DELETE)
+                        deleteFriends(context, wxIds, WeContactApi.DeleteMode.BLOCK_AND_DELETE)
                     }) { Text("拉黑并删除") }
                     Button(onClick = {
                         onDismiss()
-                        deleteFriends(wxIds, WeContactApi.DeleteMode.DELETE_ONLY)
+                        deleteFriends(context, wxIds, WeContactApi.DeleteMode.DELETE_ONLY)
                     }) { Text("删除") }
                 }
             )
         }
     }
 
-    private fun deleteFriends(wxIds: Set<String>, mode: WeContactApi.DeleteMode) {
-        CoroutineScope(Dispatchers.IO).launch {
-            showToastSuspend("正在删除 ${wxIds.size} 位好友...")
-
+    private fun deleteFriends(context: Context, wxIds: Set<String>, mode: WeContactApi.DeleteMode) {
+        val total = wxIds.size
+        showBatchProgressDialog(
+            context = context,
+            title = "正在删除好友",
+            total = total,
+            runningText = { "请求会自动间隔以规避风控，请勿关闭微信…\n已完成: $it/$total" },
+            doneTitle = "删除完成",
+            doneText = { "已删除 $it/$total 位好友" },
+        ) { update, isCancelled ->
             var success = 0
+            var processed = 0
             wxIds.forEachIndexed { index, wxId ->
+                if (isCancelled()) return@forEachIndexed
                 if (WeContactApi.deleteContact(wxId, mode)) success++
-                WeLogger.i(TAG, "deleted contact $wxId ($success/${wxIds.size})")
-                if (index < wxIds.size - 1) delay(DELETE_INTERVAL_MS)
+                processed++
+                WeLogger.i(TAG, "deleted contact $wxId ($success/$total)")
+                update(processed)
+                if (index < total - 1) delay(DELETE_INTERVAL_MS)
             }
-
-            showToastSuspend(
-                if (success == wxIds.size) "已删除 ${wxIds.size} 位好友"
-                else "已删除 $success/${wxIds.size} 位好友"
-            )
+            success
         }
     }
 }

@@ -13,15 +13,12 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.android.showToastSuspend
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
 @Feature(
@@ -80,25 +77,34 @@ object BatchMuteConversations : ClickableFeature() {
                     }
 
                     onDismiss()
-                    apply(selectedWxIds, mute)
+                    apply(context, selectedWxIds, mute)
                 }
             )
         }
     }
 
-    private fun apply(wxIds: Set<String>, mute: Boolean) {
-        CoroutineScope(Dispatchers.IO).launch {
-            showToastSuspend("正在对 ${wxIds.size} 设置免打扰...")
+    private fun apply(context: Context, wxIds: Set<String>, mute: Boolean) {
+        val total = wxIds.size
+        val action = if (mute) "开启免打扰" else "关闭免打扰"
+        showBatchProgressDialog(
+            context = context,
+            title = "正在$action",
+            total = total,
+            runningText = { "正在处理 $total 个对话…\n已完成: $it/$total" },
+            doneTitle = "操作完成",
+            doneText = { "已对 $it/$total 个对话$action" },
+        ) { update, isCancelled ->
+            var processed = 0
             wxIds.forEach { wxId ->
+                if (isCancelled()) return@forEach
                 runCatching { WeConversationApi.setDnd(wxId, mute) }
                     .onFailure { WeLogger.e(TAG, "failed to set mute=$mute for $wxId", it) }
+                processed++
+                update(processed)
                 delay(100.milliseconds)
             }
             WeConversationApi.reloadConversations()
-            showToastSuspend(
-                if (mute) "已对 ${wxIds.size} 个对话开启免打扰"
-                else "已对 ${wxIds.size} 个对话关闭免打扰"
-            )
+            processed
         }
     }
 }

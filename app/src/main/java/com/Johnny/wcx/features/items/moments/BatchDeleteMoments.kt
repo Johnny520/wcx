@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.BatchProgressContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
@@ -2297,30 +2299,66 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                 confirmButton = {
                     Button(onClick = {
                         onDismiss()
-                        val started = startDelete(
-                            items = picked,
-                            options = options,
-                            onProgress = { done, total, message ->
-                                if (done % 10 == 0 || done == total) {
-                                    WeLogger.i(TAG, "进度 $done/$total：$message")
-                                }
-                            },
-                            onFinished = { report ->
-                                WeLogger.i(
-                                    TAG,
-                                    "批量删除完成：成功 ${report.success} / 失败 ${report.failed} / " +
-                                        "跳过 ${report.skipped} / 中止=${report.cancelled}"
+                        showComposeDialog(context, directlyDismissable = false) {
+                            val completed = remember { mutableIntStateOf(0) }
+                            val doneState = remember { mutableStateOf(false) }
+                            val progressEvents = remember {
+                                kotlinx.coroutines.flow.MutableSharedFlow<Triple<Int, String, Boolean>>(
+                                    extraBufferCapacity = 64
                                 )
-                                runCatching {
-                                    showToast(
-                                        "批量删除结束：成功 ${report.success}，失败 ${report.failed}" +
-                                            (if (report.cancelled) "（已中止）" else "") +
-                                            (if (report.firstError.isNotBlank()) "；首个失败原因：${report.firstError}" else "")
-                                    )
+                            }
+                            val lastMessage = remember { mutableStateOf("正在准备删除…") }
+
+                            LaunchedEffect(Unit) {
+                                progressEvents.collect { (done, message, finished) ->
+                                    completed.intValue = done
+                                    lastMessage.value = message
+                                    if (finished) doneState.value = true
                                 }
                             }
-                        )
-                        if (started) showToast("已开始删除 ${picked.size} 条，可在日志查看进度")
+                            LaunchedEffect(Unit) {
+                                val started = startDelete(
+                                    items = picked,
+                                    options = options,
+                                    onProgress = { done, total, message ->
+                                        if (done % 10 == 0 || done == total || done == 0) {
+                                            WeLogger.i(TAG, "进度 $done/$total：$message")
+                                        }
+                                        progressEvents.tryEmit(Triple(done, message, false))
+                                    },
+                                    onFinished = { report ->
+                                        WeLogger.i(
+                                            TAG,
+                                            "批量删除完成：成功 ${report.success} / 失败 ${report.failed} / " +
+                                                "跳过 ${report.skipped} / 中止=${report.cancelled}"
+                                        )
+                                        progressEvents.tryEmit(Triple(report.success, "删除结束", true))
+                                        runCatching {
+                                            showToast(
+                                                "批量删除结束：成功 ${report.success}，失败 ${report.failed}" +
+                                                    (if (report.cancelled) "（已中止）" else "") +
+                                                    (if (report.firstError.isNotBlank()) "；首个失败原因：${report.firstError}" else "")
+                                            )
+                                        }
+                                    }
+                                )
+                                if (!started) {
+                                    progressEvents.tryEmit(Triple(0, "无法开始删除，请查看日志", true))
+                                    showToast("无法开始删除，请查看日志")
+                                }
+                            }
+
+                            BatchProgressContent(
+                                title = "正在删除朋友圈",
+                                doneTitle = "删除完成",
+                                total = picked.size,
+                                completed = completed,
+                                done = doneState,
+                                runningText = { lastMessage.value + "\n已完成: $it/${picked.size}" },
+                                doneText = { "已成功删除 $it/${picked.size} 条，详细结果见提示" },
+                                onCancel = { requestCancel() },
+                            )
+                        }
                     }) { Text("确认删除") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("再想想") } }

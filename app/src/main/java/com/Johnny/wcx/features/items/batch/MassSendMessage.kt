@@ -23,16 +23,13 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
-import com.Johnny.wcx.utils.android.showToastSuspend
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
 @Feature(
@@ -139,18 +136,26 @@ object MassSendMessage : ClickableFeature() {
                     }
 
                     onDismiss()
-                    sendToAll(selectedWxIds, mode, text)
+                    sendToAll(context, selectedWxIds, mode, text)
                 }
             )
         }
     }
 
-    private fun sendToAll(wxIds: Set<String>, mode: SendMode, text: String) {
-        CoroutineScope(Dispatchers.IO).launch {
-            showToastSuspend("正在群发到 ${wxIds.size} 个对象...")
-
+    private fun sendToAll(context: Context, wxIds: Set<String>, mode: SendMode, text: String) {
+        val total = wxIds.size
+        showBatchProgressDialog(
+            context = context,
+            title = "正在群发消息",
+            total = total,
+            runningText = { "消息发送会自动间隔以规避风控…\n已完成: $it/$total" },
+            doneTitle = "群发完成",
+            doneText = { "已成功群发到 $it/$total 个对象" },
+        ) { update, isCancelled ->
             var success = 0
+            var processed = 0
             wxIds.forEachIndexed { index, wxId ->
+                if (isCancelled()) return@forEachIndexed
                 val sent = runCatching {
                     when (mode) {
                         SendMode.TEXT -> WeMessageApi.sendText(wxId, text)
@@ -161,13 +166,11 @@ object MassSendMessage : ClickableFeature() {
                     false
                 }
                 if (sent) success++
-                if (index < wxIds.size - 1) delay(SEND_INTERVAL_MS.milliseconds)
+                processed++
+                update(processed)
+                if (index < total - 1) delay(SEND_INTERVAL_MS.milliseconds)
             }
-
-            showToastSuspend(
-                if (success == wxIds.size) "已群发到 ${wxIds.size} 个对象"
-                else "已群发到 $success/${wxIds.size} 个对象"
-            )
+            success
         }
     }
 }

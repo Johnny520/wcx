@@ -19,11 +19,10 @@ import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.content.showBatchProgressDialog
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
-import com.Johnny.wcx.utils.android.runOnUiThread
 import com.Johnny.wcx.utils.android.showToast
-import kotlin.concurrent.thread
 
 @Feature(
     name = "删除假群组",
@@ -87,20 +86,24 @@ object DeleteFakeGroups : ClickableFeature() {
                 confirmButton = {
                     Button(onClick = {
                         onDismiss()
-                        thread(name = "DeleteFakeGroupsThread") {
-                            deleteFakeGroups(
-                                selectedIds,
-                                fakeGroups.associate { it.wxId to it.nickname },
-                            )
-                            runOnUiThread {
-                                showToast(
-                                    localizedContactsQuantity(
-                                        R.plurals.contacts_delete_fake_done,
-                                        selectedIds.size,
-                                        selectedIds.size,
-                                    ),
-                                )
+                        val names = fakeGroups.associate { it.wxId to it.nickname }
+                        showBatchProgressDialog(
+                            context = context,
+                            title = "正在删除假群组",
+                            total = selectedIds.size,
+                            runningText = { "正在清理 11 张数据库表…\n已完成: $it/${selectedIds.size}" },
+                            doneTitle = "删除完成",
+                            doneText = { "已清除 $it/${selectedIds.size} 个假群组" },
+                        ) { update, isCancelled ->
+                            var processed = 0
+                            for (id in selectedIds.distinct()) {
+                                if (isCancelled()) break
+                                deleteFakeGroup(id, names[id].orEmpty().ifEmpty { id })
+                                processed++
+                                update(processed)
                             }
+                            if (processed > 0) WeConversationApi.reloadConversations()
+                            processed
                         }
                     }) { Text("删除") }
                 }
